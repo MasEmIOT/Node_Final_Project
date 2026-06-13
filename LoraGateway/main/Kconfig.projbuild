@@ -1,0 +1,49 @@
+menu "LoRa Gateway Configuration"
+
+    # LUU Y: WiFi/Firebase/LoRa cua gateway gio chinh trong file
+    # main/gw_config.h (de sua nhanh, KHONG can menuconfig). Cac muc duoi
+    # day giu lai cho tuong thich nhung KHONG con duoc code su dung.
+
+    config GW_WIFI_SSID
+        string "WiFi SSID (khong dung - xem gw_config.h)"
+        default "huu nam"
+
+    config GW_WIFI_PASS
+        string "WiFi password"
+        default "matkhau987"
+
+    config GW_FIREBASE_URL
+        string "Firebase Realtime Database URL"
+        default "https://embedded-34716-default-rtdb.asia-southeast1.firebasedatabase.app/"
+        help
+            URL goc cua Realtime Database (khong co duong dan phia sau).
+            Lay trong Firebase console -> Realtime Database.
+
+    config GW_FIREBASE_AUTH
+        string "Firebase auth token (de trong neu rules dang test mode)"
+        default ""
+        help
+            Database secret (Project settings -> Service accounts -> Database secrets)
+            hoac ID token. Se duoc gan vao URL dang ?auth=...
+
+    config LORA_FREQ_HZ
+        int "LoRa frequency (Hz)"
+        default 433000000
+        help
+            Phai giong node.
+
+    config LORA_SF
+        int "LoRa spreading factor (7-12)"
+        range 7 12
+        default 9
+        help
+            Phai giong node.
+
+    config GW_WDT_TIMEOUT_S
+        int "Watchdog timeout (seconds)"
+        range 3 60
+        default 10
+        help
+            Neu task LoRa/telemetry treo qua thoi gian nay, chip se tu reset.
+
+endmenu

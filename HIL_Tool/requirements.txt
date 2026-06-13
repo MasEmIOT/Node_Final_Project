@@ -1,0 +1,5 @@
+PyQt5>=5.15.10
+pyqtgraph>=0.13.3
+pyserial>=3.5
+Jinja2>=3.1.2
+pyinstaller>=6.15.0
