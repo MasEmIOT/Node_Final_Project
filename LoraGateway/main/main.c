@@ -1,25 +1,26 @@
 /*
- * LoRa Gateway - ESP32-S3 (chi LoRa, khong cam bien)
+ * LoRa Gateway - ESP32-S3 (RELAY MONG)
  *
- *   - Nhan goi MA HOA tu nhieu node, GIAI MA (AES/ASCON), tra ACK kem RSSI uplink.
- *   - Theo doi TUNG NODE: cam bien, RSSI/SNR/PDR, RTT, khoang cach, proc/enc time,
- *     bang thong (goi/gio), thoi gian phan ung.
- *   - FSM SAFE/WARN/EMERGENCY + alert (toan cuc, dieu khien tu HIL tool).
- *   - Profiling: heap + %CPU 2 core.
- *   - Kenh USB Serial JSON cho HIL tool (telemetry per-node + status gateway).
- *   - Day du lieu len Firebase theo nodes/<id>/latest + history.
- *   - Watchdog.
+ * Triet ly: NODE tinh toan toan bo (edge computing). Gateway chi:
+ *   1) Nhan goi MA HOA, GIAI MA (AES/ASCON), tra ACK kem RSSI uplink.
+ *   2) CHUYEN TIEP nguyen cac so lieu node da tinh (rtt, distance, pph, sps,
+ *      tx/ack count, FSM...) ra USB Serial JSON cho HIL tool + len Firebase.
+ *   3) Chen them duy nhat thong tin chi gateway biet: RSSI/SNR do duoc,
+ *      tai nguyen cua chinh gateway, va override mo phong loi khi chay test.
+ *
+ * Khong con: bang theo doi seq, tinh PDR/bang thong, FSM... (da chuyen sang node).
  */
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
-#include "freertos/semphr.h"
 #include "esp_log.h"
 #include "esp_err.h"
 #include "esp_timer.h"
 #include "esp_task_wdt.h"
+#include "esp_sntp.h"
 #include "nvs_flash.h"
 #include "driver/gpio.h"
 #include "sdkconfig.h"
@@ -35,40 +36,10 @@
 #include "serial_cmd.h"
 #include "gw_config.h"
 
-#define TEMP_WARN_C    40.0f
-#define TEMP_EMERG_C   50.0f
-#define LINK_STALE_MS  12000
-#define MAX_NODES      16
-
 static const char *TAG = "gateway";
 
-/* ---------------- Trang thai tung node ---------------- */
-typedef struct {
-    bool     used;
-    uint8_t  node_id;
-    float    t, h, lux, press, bmp_t;
-    bool     sht_ok, bmp_ok, bh_ok;
-    int16_t  rssi;       /* uplink RSSI gateway thay */
-    float    snr;
-    uint16_t rtt_ms, dist_dm, proc_us, enc_us;
-    uint8_t  algo;
-    uint32_t gw_proc_us; /* thoi gian gateway xu ly 1 goi */
-    int64_t  last_rx_us;
-    int64_t  last_pkt_us;
-    uint32_t rx_count;
-    bool     seq_init;
-    uint16_t first_seq, last_seq;
-    double   pph_ema;    /* goi/gio (EMA) */
-} node_state_t;
-
-static node_state_t s_nodes[MAX_NODES];
-
-/* Loi mo phong tu HIL tool (toan cuc) */
-static bool s_sim_i2c_fault, s_sim_lora_jam, s_force_emergency;
-
-static SemaphoreHandle_t g_lock;
-#define LOCK()    xSemaphoreTake(g_lock, portMAX_DELAY)
-#define UNLOCK()  xSemaphoreGive(g_lock)
+/* Loi mo phong tu HIL tool (chi dung khi chay test) */
+static volatile bool s_sim_i2c_fault, s_sim_lora_jam, s_force_emergency;
 
 static int64_t s_boot_us;
 static volatile bool s_fb_ok = false;
@@ -86,9 +57,6 @@ static void leds_init(void)
     gpio_config_t io = {
         .pin_bit_mask = (1ULL << PIN_LED_R) | (1ULL << PIN_LED_G) | (1ULL << PIN_LED_B),
         .mode = GPIO_MODE_OUTPUT,
-        .pull_up_en = GPIO_PULLUP_DISABLE,
-        .pull_down_en = GPIO_PULLDOWN_DISABLE,
-        .intr_type = GPIO_INTR_DISABLE,
     };
     ESP_ERROR_CHECK(gpio_config(&io));
     gpio_set_level(PIN_LED_R, !LED_ON_LEVEL);
@@ -102,113 +70,7 @@ static void led_blink(gpio_num_t pin, uint32_t ms)
     gpio_set_level(pin, !LED_ON_LEVEL);
 }
 
-/* ---------------- Node table ---------------- */
-static node_state_t *find_node(uint8_t id)
-{
-    for (int i = 0; i < MAX_NODES; i++) {
-        if (s_nodes[i].used && s_nodes[i].node_id == id) return &s_nodes[i];
-    }
-    for (int i = 0; i < MAX_NODES; i++) {
-        if (!s_nodes[i].used) {
-            memset(&s_nodes[i], 0, sizeof(s_nodes[i]));
-            s_nodes[i].used = true;
-            s_nodes[i].node_id = id;
-            return &s_nodes[i];
-        }
-    }
-    return NULL;
-}
-
-/* ---------------- FSM ---------------- */
-static const char *node_fsm(const node_state_t *n, int *alert)
-{
-    int64_t now = esp_timer_get_time();
-    bool stale = (now - n->last_rx_us) > (int64_t)LINK_STALE_MS * 1000;
-    const char *fsm;
-    if (s_force_emergency || n->t >= TEMP_EMERG_C) {
-        fsm = "EMERGENCY";
-    } else if (s_sim_i2c_fault || s_sim_lora_jam || stale || n->t >= TEMP_WARN_C) {
-        fsm = "WARN";
-    } else {
-        fsm = "SAFE";
-    }
-    *alert = (strcmp(fsm, "SAFE") != 0) ? 1 : 0;
-    return fsm;
-}
-
-/* ---------------- Telemetry JSON ---------------- */
-static void emit_node_json(const node_state_t *n, uint8_t c0, uint8_t c1)
-{
-    node_state_t s = *n;   /* da nam trong LOCK khi goi */
-
-    uint32_t pdr = 100;
-    if (s.seq_init) {
-        uint32_t span = (uint32_t)(s.last_seq - s.first_seq) + 1;
-        if (span > 0) { pdr = (s.rx_count * 100U) / span; if (pdr > 100) pdr = 100; }
-    }
-    int16_t rssi = s.rssi; float snr = s.snr;
-    if (s_sim_lora_jam) { rssi -= 40; snr -= 10.0f; if (pdr > 20) pdr = 20; }
-
-    int alert = 0;
-    const char *fsm = node_fsm(&s, &alert);
-    int online = ((esp_timer_get_time() - s.last_rx_us) < (int64_t)LINK_STALE_MS * 1000) ? 1 : 0;
-
-    char line[480];
-    snprintf(line, sizeof(line),
-        "{\"type\":\"node\",\"node\":%u,"
-        "\"sys\":{\"heap\":%u,\"c0_cpu\":%u,\"c1_cpu\":%u},"
-        "\"sensor\":{\"t\":%.1f,\"h\":%.1f,\"lux\":%.0f,\"press\":%.1f,\"bmp_t\":%.1f},"
-        "\"lora\":{\"rssi\":%d,\"snr\":%.1f,\"pdr\":%u,\"ul_rssi\":%d},"
-        "\"metrics\":{\"rtt\":%u,\"dist\":%.1f,\"proc\":%u,\"enc\":%u,\"resp\":%u,"
-        "\"gwproc\":%u,\"pph\":%.0f,\"algo\":\"%s\"},"
-        "\"alert\":%d,\"fsm\":\"%s\",\"online\":%d}",
-        (unsigned)s.node_id,
-        (unsigned)esp_get_free_heap_size(), (unsigned)c0, (unsigned)c1,
-        (double)s.t, (double)s.h, (double)s.lux, (double)s.press, (double)s.bmp_t,
-        (int)rssi, (double)snr, (unsigned)pdr, (int)s.rssi,
-        (unsigned)s.rtt_ms, (double)s.dist_dm / 10.0, (unsigned)s.proc_us,
-        (unsigned)s.enc_us, (unsigned)s.rtt_ms, (unsigned)s.gw_proc_us,
-        s.pph_ema, crypto_algo_name(s.algo),
-        alert, fsm, online);
-    serial_cmd_send_line(line);
-}
-
-static void telemetry_task(void *arg)
-{
-    (void)arg;
-    esp_task_wdt_add(NULL);
-    while (1) {
-        uint8_t c0 = 0, c1 = 0;
-        cpu_load_sample(&c0, &c1);
-
-        int online = 0;
-        LOCK();
-        for (int i = 0; i < MAX_NODES; i++) {
-            if (s_nodes[i].used) {
-                emit_node_json(&s_nodes[i], c0, c1);
-                if ((esp_timer_get_time() - s_nodes[i].last_rx_us) < (int64_t)LINK_STALE_MS * 1000)
-                    online++;
-            }
-        }
-        UNLOCK();
-
-        /* Dong trang thai gateway */
-        char gw[256];
-        snprintf(gw, sizeof(gw),
-            "{\"type\":\"gw\",\"sys\":{\"heap\":%u,\"c0_cpu\":%u,\"c1_cpu\":%u},"
-            "\"uptime\":%lld,\"nodes_online\":%d,\"wifi\":%d,\"fb_ok\":%d,\"algo\":\"%s\"}",
-            (unsigned)esp_get_free_heap_size(), (unsigned)c0, (unsigned)c1,
-            (long long)((esp_timer_get_time() - s_boot_us) / 1000000),
-            online, wifi_sta_is_connected() ? 1 : 0, s_fb_ok ? 1 : 0,
-            crypto_algo_name(CRYPTO_ALGO));
-        serial_cmd_send_line(gw);
-
-        esp_task_wdt_reset();
-        vTaskDelay(pdMS_TO_TICKS(1000));
-    }
-}
-
-/* ---------------- Lenh tu HIL tool ---------------- */
+/* ---------------- Lenh tu HIL tool (mo phong loi) ---------------- */
 static bool json_get_str(const char *json, const char *key, char *out, size_t n)
 {
     char pat[40];
@@ -232,7 +94,6 @@ static void serial_on_line(const char *line)
     if (!json_get_str(line, "cmd", cmd, sizeof(cmd))) return;
     json_get_str(line, "target", tgt, sizeof(tgt));
 
-    LOCK();
     if (strcmp(cmd, "inject_fault") == 0) {
         if (strcmp(tgt, "i2c") == 0 || strcmp(tgt, "sht30") == 0) s_sim_i2c_fault = true;
         else if (strcmp(tgt, "lora") == 0) s_sim_lora_jam = true;
@@ -244,11 +105,88 @@ static void serial_on_line(const char *line)
                strcmp(cmd, "reset") == 0) {
         s_sim_i2c_fault = s_sim_lora_jam = s_force_emergency = false;
     }
-    UNLOCK();
-
     char resp[160];
     snprintf(resp, sizeof(resp), "{\"resp\":\"ok\",\"cmd\":\"%s\",\"target\":\"%s\"}", cmd, tgt);
     serial_cmd_send_line(resp);
+}
+
+/* ---------------- Chuyen tiep 1 goi node ra telemetry JSON ---------------- */
+static void emit_node_line(const app_payload_t *pl, int16_t rssi, float snr)
+{
+    /* PDR do NODE cung cap: ack/tx */
+    uint32_t pdr = (pl->tx_total > 0) ? ((uint32_t)pl->ack_total * 100U / pl->tx_total) : 100;
+
+    /* FSM node tu quyet; gateway chi override khi test mo phong */
+    const char *fsm = fsm_name(pl->fsm);
+    if (s_force_emergency) fsm = "EMERGENCY";
+    else if ((s_sim_i2c_fault || s_sim_lora_jam) && pl->fsm == FSM_SAFE) fsm = "WARN";
+    int alert = (strcmp(fsm, "SAFE") != 0) ? 1 : 0;
+
+    int16_t r = rssi; float sn = snr;
+    if (s_sim_lora_jam) { r -= 40; sn -= 10.0f; if (pdr > 20) pdr = 20; }
+
+    float sht_t = (pl->flags & PKT_F_SHT30_OK) ? pl->sht_temp_c : 0.0f;
+    float hum   = (pl->flags & PKT_F_SHT30_OK) ? pl->sht_hum_pct : 0.0f;
+    float bmp_t = (pl->flags & PKT_F_BMP180_OK) ? pl->bmp_temp_c : 0.0f;
+    float press = (pl->flags & PKT_F_BMP180_OK) ? pl->bmp_press_hpa : 0.0f;
+    float lux   = (pl->flags & PKT_F_BH1750_OK) ? pl->lux : 0.0f;
+    float tshow = (pl->flags & PKT_F_SHT30_OK) ? sht_t : bmp_t;
+
+    int backlog = (pl->flags & PKT_F_BACKLOG) ? 1 : 0;
+
+    char line[640];
+    snprintf(line, sizeof(line),
+        "{\"type\":\"node\",\"src\":\"gw\",\"node\":%u,"
+        "\"sys\":{\"heap\":%u,\"c0_cpu\":0,\"c1_cpu\":0},"
+        "\"sensor\":{\"t\":%.1f,\"h\":%.1f,\"lux\":%.0f,\"press\":%.1f,\"bmp_t\":%.1f},"
+        "\"lora\":{\"rssi\":%d,\"snr\":%.1f,\"pdr\":%u,\"ul_rssi\":%d},"
+        "\"metrics\":{\"rtt\":%u,\"dist\":%.1f,\"proc\":%u,\"enc\":%u,\"pph\":%u,"
+        "\"rx\":%u,\"sent\":%u,\"sps\":%.2f,\"algo\":\"%s\"},"
+        "\"buf\":{\"count\":%u,\"cap\":%u,\"stored\":%u,\"flushed\":%u,\"dropped\":%u},"
+        "\"backlog\":%d,\"epoch\":%u,"
+        "\"alert\":%d,\"fsm\":\"%s\",\"online\":1}",
+        (unsigned)pl->node_id,
+        (unsigned)pl->heap_kb * 1024U,
+        (double)tshow, (double)hum, (double)lux, (double)press, (double)bmp_t,
+        (int)r, (double)sn, (unsigned)pdr, (int)rssi,
+        (unsigned)pl->rtt_ms, (double)pl->dist_dm / 10.0, (unsigned)pl->proc_us,
+        (unsigned)pl->enc_us, (unsigned)pl->pph,
+        (unsigned)pl->ack_total, (unsigned)pl->tx_total, (double)pl->sps_x100 / 100.0,
+        crypto_algo_name(pl->algo),
+        (unsigned)pl->buf_count, (unsigned)pl->buf_cap, (unsigned)pl->buf_stored,
+        (unsigned)pl->buf_flushed, (unsigned)pl->buf_dropped,
+        backlog, (unsigned)pl->epoch,
+        alert, fsm);
+    serial_cmd_send_line(line);
+}
+
+/* ---------------- Trang thai gateway (1s/lan) ---------------- */
+static void gw_status_task(void *arg)
+{
+    (void)arg;
+    esp_task_wdt_add(NULL);
+    while (1) {
+        uint8_t c0 = 0, c1 = 0;
+        cpu_load_sample(&c0, &c1);
+        char gw[256];
+        snprintf(gw, sizeof(gw),
+            "{\"type\":\"gw\",\"sys\":{\"heap\":%u,\"c0_cpu\":%u,\"c1_cpu\":%u},"
+            "\"uptime\":%lld,\"wifi\":%d,\"fb_ok\":%d,\"algo\":\"%s\"}",
+            (unsigned)esp_get_free_heap_size(), (unsigned)c0, (unsigned)c1,
+            (long long)((esp_timer_get_time() - s_boot_us) / 1000000),
+            wifi_sta_is_connected() ? 1 : 0, s_fb_ok ? 1 : 0,
+            crypto_algo_name(CRYPTO_ALGO));
+        serial_cmd_send_line(gw);
+        esp_task_wdt_reset();
+        vTaskDelay(pdMS_TO_TICKS(1000));
+    }
+}
+
+/* Lay Unix epoch hien tai; 0 neu chua dong bo SNTP (de node khong sync nham). */
+static uint32_t gw_epoch_now(void)
+{
+    time_t now = time(NULL);
+    return (now > 1600000000) ? (uint32_t)now : 0;   /* > nam 2020 moi coi la hop le */
 }
 
 /* ---------------- LoRa RX + decrypt + ACK ---------------- */
@@ -256,7 +194,7 @@ static void send_ack(uint8_t node_id, uint16_t seq, int16_t ul_rssi, float ul_sn
 {
     ack_packet_t ack;
     int8_t snr8 = (int8_t)((ul_snr > 127) ? 127 : (ul_snr < -128 ? -128 : ul_snr));
-    ack_pkt_seal(&ack, node_id, seq, ul_rssi, snr8, ACK_STATUS_OK);
+    ack_pkt_seal(&ack, node_id, seq, ul_rssi, snr8, ACK_STATUS_OK, gw_epoch_now());
     sx127x_send((const uint8_t *)&ack, sizeof(ack), 1000);
     sx127x_start_rx();
 }
@@ -277,67 +215,27 @@ static void lora_rx_task(void *arg)
         esp_err_t err = sx127x_receive(buf, sizeof(buf), &len, &rssi, &snr);
 
         if (err == ESP_OK && len >= sizeof(env_header_t) + ENV_TAG_LEN) {
-            int64_t t_proc0 = esp_timer_get_time();
             app_payload_t pl;
             uint8_t algo = 0;
-            int r = packet_open(buf, len, CRYPTO_KEY, &pl, &algo);
-            if (r != 0) {
-                ESP_LOGW(TAG, "Giai ma/xac thuc that bai (%d) - bo goi", r);
+            if (packet_open(buf, len, CRYPTO_KEY, &pl, &algo) != 0) {
+                ESP_LOGW(TAG, "Giai ma/xac thuc that bai - bo goi");
                 vTaskDelay(1);
                 continue;
             }
-
             /* Tra ACK ngay (kem RSSI/SNR uplink de node tinh khoang cach) */
             send_ack(pl.node_id, pl.seq, rssi, snr);
-            led_blink(PIN_LED_B, 15);
+            led_blink(PIN_LED_B, 12);
 
-            uint32_t gw_proc = (uint32_t)(esp_timer_get_time() - t_proc0);
+            /* Chuyen tiep nguyen so lieu node da tinh */
+            emit_node_line(&pl, rssi, snr);
 
-            LOCK();
-            node_state_t *n = find_node(pl.node_id);
-            if (n) {
-                n->sht_ok = (pl.flags & PKT_F_SHT30_OK) != 0;
-                n->bmp_ok = (pl.flags & PKT_F_BMP180_OK) != 0;
-                n->bh_ok  = (pl.flags & PKT_F_BH1750_OK) != 0;
-                if (n->sht_ok) { n->t = pl.sht_temp_c; n->h = pl.sht_hum_pct; }
-                if (n->bmp_ok) { n->bmp_t = pl.bmp_temp_c; n->press = pl.bmp_press_hpa;
-                                 if (!n->sht_ok) n->t = pl.bmp_temp_c; }
-                if (n->bh_ok)  { n->lux = pl.lux; }
-                n->rssi = rssi; n->snr = snr;
-                n->rtt_ms = pl.rtt_ms; n->dist_dm = pl.dist_dm;
-                n->proc_us = pl.proc_us; n->enc_us = pl.enc_us; n->algo = pl.algo;
-                n->gw_proc_us = gw_proc;
-
-                int64_t now = esp_timer_get_time();
-                if (n->last_pkt_us > 0) {
-                    double dt_us = (double)(now - n->last_pkt_us);
-                    if (dt_us > 0) {
-                        double inst_pph = 3600e6 / dt_us;
-                        n->pph_ema = (n->pph_ema <= 0) ? inst_pph
-                                                       : (0.7 * n->pph_ema + 0.3 * inst_pph);
-                    }
-                }
-                n->last_pkt_us = now;
-                n->last_rx_us = now;
-                if (!n->seq_init) {
-                    n->seq_init = true; n->first_seq = pl.seq; n->last_seq = pl.seq;
-                    n->rx_count = 1;
-                } else {
-                    if (pl.seq > n->last_seq) n->last_seq = pl.seq;
-                    n->rx_count++;
-                }
-            }
-            UNLOCK();
-
-            ESP_LOGI(TAG, "Node %u | #%u | RSSI %d | SNR %.1f | %s | ~%.1fm rtt %ums | ACK gui",
+            ESP_LOGI(TAG, "Node %u #%u | RSSI %d SNR %.1f | %s | %.1fm rtt %ums | TX %u/ACK %u",
                      (unsigned)pl.node_id, (unsigned)pl.seq, (int)rssi, (double)snr,
-                     crypto_algo_name(pl.algo), (double)pl.dist_dm / 10.0, (unsigned)pl.rtt_ms);
+                     crypto_algo_name(pl.algo), (double)pl.dist_dm / 10.0,
+                     (unsigned)pl.rtt_ms, (unsigned)pl.tx_total, (unsigned)pl.ack_total);
 
-            rx_item_t item;
-            item.pl = pl; item.rssi = rssi; item.snr = snr;
-            if (xQueueSend(s_queue, &item, 0) != pdTRUE) {
-                ESP_LOGW(TAG, "Queue day, bo goi #%u", (unsigned)pl.seq);
-            }
+            rx_item_t item = { .pl = pl, .rssi = rssi, .snr = snr };
+            xQueueSend(s_queue, &item, 0);
         }
         vTaskDelay(1);
     }
@@ -352,32 +250,45 @@ static void num_or_null(char *dst, size_t n, bool ok, float v, int prec)
 
 static void build_json(const rx_item_t *it, char *out, size_t n)
 {
+    const app_payload_t *pl = &it->pl;
     char t1[16], h1[16], t2[16], pr[16], lx[16];
-    uint8_t f = it->pl.flags;
-    num_or_null(t1, sizeof(t1), (f & PKT_F_SHT30_OK)  != 0, it->pl.sht_temp_c, 2);
-    num_or_null(h1, sizeof(h1), (f & PKT_F_SHT30_OK)  != 0, it->pl.sht_hum_pct, 1);
-    num_or_null(t2, sizeof(t2), (f & PKT_F_BMP180_OK) != 0, it->pl.bmp_temp_c, 2);
-    num_or_null(pr, sizeof(pr), (f & PKT_F_BMP180_OK) != 0, it->pl.bmp_press_hpa, 2);
-    num_or_null(lx, sizeof(lx), (f & PKT_F_BH1750_OK) != 0, it->pl.lux, 1);
+    uint8_t f = pl->flags;
+    num_or_null(t1, sizeof(t1), (f & PKT_F_SHT30_OK)  != 0, pl->sht_temp_c, 2);
+    num_or_null(h1, sizeof(h1), (f & PKT_F_SHT30_OK)  != 0, pl->sht_hum_pct, 1);
+    num_or_null(t2, sizeof(t2), (f & PKT_F_BMP180_OK) != 0, pl->bmp_temp_c, 2);
+    num_or_null(pr, sizeof(pr), (f & PKT_F_BMP180_OK) != 0, pl->bmp_press_hpa, 2);
+    num_or_null(lx, sizeof(lx), (f & PKT_F_BH1750_OK) != 0, pl->lux, 1);
+
+    int backlog = (f & PKT_F_BACKLOG) ? 1 : 0;
+    /* Backlog: dung dung THOI DIEM goc (epoch ms). Live: timestamp cua server. */
+    char ts[48];
+    if (backlog && pl->epoch > 0) {
+        snprintf(ts, sizeof(ts), "%llu", (unsigned long long)pl->epoch * 1000ULL);
+    } else {
+        snprintf(ts, sizeof(ts), "{\".sv\":\"timestamp\"}");
+    }
 
     snprintf(out, n,
         "{\"node\":%u,\"seq\":%u,"
         "\"temp\":%s,\"hum\":%s,\"temp_bmp\":%s,\"press\":%s,\"lux\":%s,"
         "\"rssi\":%d,\"snr\":%.1f,\"rtt\":%u,\"dist_m\":%.1f,"
-        "\"proc_us\":%u,\"enc_us\":%u,\"algo\":\"%s\","
-        "\"ts\":{\".sv\":\"timestamp\"}}",
-        (unsigned)it->pl.node_id, (unsigned)it->pl.seq,
+        "\"proc_us\":%u,\"enc_us\":%u,\"pph\":%u,\"tx\":%u,\"ack\":%u,"
+        "\"backlog\":%d,\"epoch\":%u,"
+        "\"fsm\":\"%s\",\"algo\":\"%s\",\"ts\":%s}",
+        (unsigned)pl->node_id, (unsigned)pl->seq,
         t1, h1, t2, pr, lx,
-        (int)it->rssi, (double)it->snr, (unsigned)it->pl.rtt_ms,
-        (double)it->pl.dist_dm / 10.0, (unsigned)it->pl.proc_us, (unsigned)it->pl.enc_us,
-        crypto_algo_name(it->pl.algo));
+        (int)it->rssi, (double)it->snr, (unsigned)pl->rtt_ms,
+        (double)pl->dist_dm / 10.0, (unsigned)pl->proc_us, (unsigned)pl->enc_us,
+        (unsigned)pl->pph, (unsigned)pl->tx_total, (unsigned)pl->ack_total,
+        backlog, (unsigned)pl->epoch,
+        fsm_name(pl->fsm), crypto_algo_name(pl->algo), ts);
 }
 
 static void upload_task(void *arg)
 {
     (void)arg;
     rx_item_t item;
-    char json[384];
+    char json[420];
     char path[64];
 
     while (1) {
@@ -394,13 +305,8 @@ static void upload_task(void *arg)
         esp_err_t e2 = firebase_send(path, HTTP_METHOD_POST, json);
 
         s_fb_ok = (e1 == ESP_OK && e2 == ESP_OK);
-        if (s_fb_ok) {
-            ESP_LOGI(TAG, "Firebase OK (node %u, #%u)", (unsigned)item.pl.node_id, (unsigned)item.pl.seq);
-            led_blink(PIN_LED_G, 60);
-        } else {
-            ESP_LOGE(TAG, "Firebase LOI (node %u, #%u)", (unsigned)item.pl.node_id, (unsigned)item.pl.seq);
-            led_blink(PIN_LED_R, 200);
-        }
+        if (s_fb_ok) led_blink(PIN_LED_G, 60);
+        else         led_blink(PIN_LED_R, 200);
     }
 }
 
@@ -408,7 +314,7 @@ static void upload_task(void *arg)
 void app_main(void)
 {
     s_boot_us = esp_timer_get_time();
-    ESP_LOGI(TAG, "=== LORA GATEWAY (crypto %s, multi-node) ===", crypto_algo_name(CRYPTO_ALGO));
+    ESP_LOGI(TAG, "=== LORA GATEWAY (relay mong, crypto %s) ===", crypto_algo_name(CRYPTO_ALGO));
 
     esp_err_t err = nvs_flash_init();
     if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
@@ -416,9 +322,6 @@ void app_main(void)
         err = nvs_flash_init();
     }
     ESP_ERROR_CHECK(err);
-
-    g_lock = xSemaphoreCreateMutex();
-    configASSERT(g_lock != NULL);
 
     esp_task_wdt_config_t wdt_cfg = {
         .timeout_ms = GW_WDT_TIMEOUT_S * 1000, .idle_core_mask = 0, .trigger_panic = true,
@@ -431,6 +334,12 @@ void app_main(void)
     cpu_load_init();
     serial_cmd_init(serial_on_line);
     ESP_ERROR_CHECK(wifi_sta_start(GW_WIFI_SSID, GW_WIFI_PASS));
+
+    /* SNTP: lay gio thuc de gan timestamp + dong bo cho node qua ACK */
+    esp_sntp_setoperatingmode(ESP_SNTP_OPMODE_POLL);
+    esp_sntp_setservername(0, "pool.ntp.org");
+    esp_sntp_setservername(1, "time.google.com");
+    esp_sntp_init();
 
     sx127x_config_t lora = {
         .spi_host = SPI2_HOST,
@@ -451,5 +360,5 @@ void app_main(void)
 
     xTaskCreatePinnedToCore(lora_rx_task,   "lora_rx",   6144,  NULL, 10, NULL, 1);
     xTaskCreatePinnedToCore(upload_task,    "upload",    10240, NULL, 5,  NULL, 0);
-    xTaskCreatePinnedToCore(telemetry_task, "telemetry", 6144,  NULL, 4,  NULL, 0);
+    xTaskCreatePinnedToCore(gw_status_task, "gw_status", 4096,  NULL, 4,  NULL, 0);
 }

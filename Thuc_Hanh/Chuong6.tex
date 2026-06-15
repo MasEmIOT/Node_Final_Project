@@ -1,0 +1,31 @@
+\section*{CHƯƠNG 6. KẾT LUẬN VÀ HƯỚNG PHÁT TRIỂN}
+\addcontentsline{toc}{section}{\numberline {} CHƯƠNG 6. KẾT LUẬN VÀ HƯỚNG PHÁT TRIỂN}
+\setcounter{section}{6}
+\setcounter{subsection}{0}
+\setcounter{figure}{0}
+\setcounter{table}{0}
+
+\subsection{Kết luận chung}
+Đề tài "Hệ thống IoT giám sát vi khí hậu chuồng nuôi gia cầm ứng dụng LoRa và Điện toán biên" đã được thực hiện trọn vẹn từ khâu khảo sát lý thuyết, phân tích yêu cầu, thiết kế kiến trúc, hiện thực hóa phần cứng -- phần mềm cho đến kiểm thử và đánh giá định lượng. Qua quá trình nghiên cứu, đề tài đã đạt được những kết quả chính sau đây.
+
+Thứ nhất, về mặt khoa học, đề tài đã làm rõ và vận dụng thành công triết lý Điện toán biên để giải quyết "Nghịch lý đám mây" trong bài toán giám sát chuồng trại. Toàn bộ năng lực tính toán -- từ lọc nhiễu, tính chỉ số nhiệt ẩm, đến ra quyết định điều khiển bằng máy trạng thái hữu hạn -- được đặt ngay tại thiết bị Node, cho phép hệ thống phản ứng tức thời với độ trễ dưới 50 ms và hoạt động độc lập kể cả khi mất kết nối Internet. Đây là khác biệt cốt lõi so với các giải pháp giám sát tập trung truyền thống.
+
+Thứ hai, về mặt kỹ thuật, đề tài đã thiết kế và chế tạo thành công một thiết bị Node hoàn chỉnh trên bo mạch in tùy biến, tích hợp đầy đủ vi điều khiển ESP32-S3, tổ hợp cảm biến vi khí hậu và khí độc, module vô tuyến LoRa, khối nguồn tiết kiệm điện và khối chấp hành. Firmware đa nhiệm trên FreeRTOS được xây dựng với cơ chế phân luồng đa nhân, hiện thực đầy đủ chuỗi thu thập -- lọc -- quyết định -- mã hóa -- truyền tin, kèm các cơ chế nâng cao như mã hóa có xác thực với hai thuật toán tùy chọn (AES-128-GCM và ASCON-128), chống tấn công phát lại bằng nhãn thời gian, lưu trữ ngoại tuyến theo mô hình lưu-và-chuyển-tiếp, quản lý năng lượng bằng ngủ lai và tự phục hồi bằng watchdog.
+
+Thứ ba, đề tài đã phát triển một công cụ kiểm thử Hardware-In-the-Loop chuyên dụng (EdgeProfiler), cho phép giám sát Node một cách độc lập, tự động hóa các kịch bản kiểm thử và trực quan hóa hàng loạt chỉ số vận hành. Công cụ này không chỉ phục vụ quá trình phát triển mà còn là nền tảng cho toàn bộ hoạt động đánh giá định lượng, thể hiện một phương pháp luận kiểm thử bài bản.
+
+Đối chiếu với hệ thống chỉ tiêu kỹ thuật đã cam kết ở Chương 1, kết quả kiểm thử ở Chương 5 cho thấy hệ thống đáp ứng phần lớn các yêu cầu đặt ra về độ trễ, độ chính xác, chất lượng truyền thông, bảo mật và độ tin cậy. Nhìn chung, đề tài đã hoàn thành các mục tiêu nghiên cứu đề ra, tạo ra một sản phẩm có giá trị ứng dụng thực tiễn và một nền tảng kỹ thuật vững chắc để tiếp tục phát triển.
+
+\subsection{Hạn chế của đề tài}
+Bên cạnh các kết quả đạt được, đề tài vẫn còn một số hạn chế cần được nhìn nhận thẳng thắn. Hạn chế lớn nhất nằm ở bài toán năng lượng: do đặc tính nhiệt động học của cảm biến khí oxit kim loại (MOX) buộc phải cấp nguồn nung liên tục để giữ cân bằng nhiệt, dòng tiêu thụ tổng của thiết bị ở trạng thái chờ vẫn còn cao, khiến mục tiêu tuổi thọ pin dài hạn chưa thể đạt được trọn vẹn nếu chỉ dựa vào tối ưu phần vi điều khiển. Đây là điểm đánh đổi đã được phân tích, nhưng cũng là bài toán mở quan trọng nhất cần giải quyết.
+
+Thứ hai, quá trình kiểm thử chất lượng truyền thông LoRa ở các cự ly xa và trong môi trường chuồng trại thực tế (nhiều vật cản, nhiễu công nghiệp) còn hạn chế về quy mô; các số liệu về tầm phủ sóng và tỉ lệ mất gói ở khoảng cách lớn cần được kiểm chứng thêm trong điều kiện thực địa dài hạn. Thứ ba, hệ thống hiện mới triển khai và kiểm thử ở quy mô một Node -- một Gateway; khả năng mở rộng lên mạng nhiều Node, vấn đề xung đột kênh truyền và lập lịch truy cập môi trường vô tuyến chưa được khảo sát sâu. Cuối cùng, phần giao diện người dùng phía đám mây mới dừng ở mức hiển thị dữ liệu cơ bản, chưa phát triển thành một ứng dụng giám sát hoàn chỉnh cho người dùng cuối.
+
+\subsection{Hướng phát triển trong tương lai}
+Từ những kết quả và hạn chế nêu trên, đề tài xác định một số hướng phát triển tiềm năng trong tương lai.
+
+Về năng lượng, hướng ưu tiên hàng đầu là giải quyết bài toán tiêu thụ của cảm biến khí bằng kỹ thuật điều chế nhiệt độ dạng xung (Pulsed Heating) kết hợp công tắc tải, như các nghiên cứu đã khảo sát ở Chương 2 đề xuất; song song đó là tích hợp nguồn năng lượng tái tạo (pin mặt trời) để kéo dài thời gian hoạt động ngoài thực địa một cách bền vững.
+
+Về quy mô mạng, hệ thống có thể được mở rộng từ mô hình điểm-điểm hiện tại lên mạng nhiều Node với cơ chế lập lịch truy cập kênh và quản lý xung đột, tiến tới tích hợp chuẩn LoRaWAN để hưởng lợi từ hệ sinh thái và khả năng mở rộng của nó. Về trí tuệ tại biên, có thể nâng cấp máy trạng thái hữu hạn hiện tại lên các mô hình học máy nhẹ (TinyML) để dự báo sớm xu hướng vi khí hậu và phát hiện bất thường tinh vi hơn, tận dụng năng lực tính toán còn dư của ESP32-S3.
+
+Về phần mềm và vận hành, các hướng phát triển gồm: xây dựng ứng dụng di động và bảng điều khiển (dashboard) hoàn chỉnh cho người dùng cuối với khả năng cảnh báo qua tin nhắn; bổ sung cơ chế cập nhật firmware từ xa (OTA) để bảo trì thuận tiện; và hoàn thiện vỏ hộp đạt chuẩn kháng nước, kháng bụi IP65 cùng các thử nghiệm độ bền dài hạn trong môi trường chuồng trại thực tế. Những hướng phát triển này sẽ nâng hệ thống từ một nguyên mẫu nghiên cứu thành một sản phẩm thương mại hoàn thiện, sẵn sàng triển khai trên diện rộng.

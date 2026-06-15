@@ -1,0 +1,383 @@
+\section*{CHƯƠNG 4. TRIỂN KHAI ĐỀ TÀI}
+\addcontentsline{toc}{section}{\numberline {} CHƯƠNG 4. TRIỂN KHAI ĐỀ TÀI}
+\setcounter{section}{4}
+\setcounter{subsection}{0}
+\setcounter{figure}{0}
+\setcounter{table}{0}
+Trên cơ sở các phương án đã được phân tích và lựa chọn ở Chương 3, chương này trình bày quá trình hiện thực hóa hệ thống thành một sản phẩm hoàn chỉnh, chạy được trên phần cứng thực tế. Nội dung được chia thành hai phần lớn tương ứng với hai trục công việc song song của một dự án nhúng: phần triển khai phần cứng đi sâu vào việc giải phẫu sơ đồ nguyên lý (Schematic) và quy hoạch mạch in (PCB Layout) của thiết bị Node, phân tích vai trò, chức năng, điểm mạnh -- điểm yếu cùng lý do thiết kế của từng khối linh kiện; phần triển khai phần mềm trình bày chi tiết kiến trúc firmware đa nhiệm, các lớp driver, thuật toán Điện toán biên, cơ chế bảo mật, quản lý năng lượng, lưu trữ ngoại tuyến cũng như công cụ kiểm thử Hardware-In-the-Loop được xây dựng riêng cho đề tài. Phần phần mềm được trình bày với mức độ chi tiết cao hơn nhằm phản ánh đúng triết lý "tập trung trí tuệ tại Node" -- nơi phần lớn giá trị kỹ thuật của hệ thống được kết tinh.
+
+\subsection{Triển khai phần cứng thiết bị Node}
+Phần cứng của thiết bị Node được thiết kế dưới dạng một bo mạch in tùy biến (Custom PCB) hai lớp, tích hợp toàn bộ các khối chức năng trên cùng một nền FR4 thay vì lắp ghép các module rời rạc. Cách tiếp cận tích hợp này tuy đòi hỏi nhiều công sức thiết kế và gia công hơn, nhưng đổi lại cho phép kiểm soát chặt chẽ đường đi của tín hiệu cao tần, tối ưu hóa diện tích, nâng cao độ tin cậy cơ học và tạo ra một sản phẩm có hình thức tiệm cận sản phẩm công nghiệp. Toàn bộ sơ đồ nguyên lý được tổ chức thành các khối chức năng tách bạch (Hình \ref{Hình 4.1}), giúp việc dò lỗi và bảo trì trở nên thuận tiện.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.95\linewidth]{Thuc_Hanh/Image/circuit_image.png}
+    \caption{Sơ đồ nguyên lý tổng thể của thiết bị Node được phân thành các khối chức năng}
+    \label{Hình 4.1}
+\end{figure}
+
+\subsubsection{Khối cấp nguồn và bảo vệ ngõ vào USB-C}
+Mọi hệ thống điện tử đều bắt đầu từ nguồn, và độ ổn định của nguồn quyết định trực tiếp độ tin cậy của toàn hệ. Ngõ vào nguồn của Node sử dụng đầu cắm USB Type-C (linh kiện J2, USB\_C\_Receptacle\_USB2.0\_16P) -- một chuẩn kết nối hiện đại, có thể cắm thuận nghịch và chịu được dòng lớn. Để chuẩn USB-C hoạt động đúng ở chế độ thiết bị nhận nguồn (UFP), hai chân cấu hình CC1/CC2 được kéo xuống đất qua hai điện trở $5{,}1\,\text{k}\Omega$ (R1, R2); đây là yêu cầu bắt buộc của đặc tả USB-C để nguồn cấp nhận diện và cấp dòng $5\,\text{V}$.
+
+Điểm đáng chú ý nhất của khối này là chuỗi bảo vệ ngõ vào nhiều tầng, thể hiện tư duy thiết kế hướng tới độ bền công nghiệp. Tầng thứ nhất là cầu chì tự phục hồi (Polyfuse F1): khi dòng tải vượt ngưỡng do chập mạch, điện trở của polyfuse tăng vọt để ngắt dòng, và tự khôi phục khi sự cố được loại bỏ -- bảo vệ chống quá dòng mà không cần thay cầu chì. Tầng thứ hai là cuộn chặn nhiễu (Ferrite Bead FB1) mắc nối tiếp trên đường nguồn, có tác dụng như một bộ lọc thông thấp đối với nhiễu tần số cao đi vào từ cáp USB, ngăn nhiễu lan vào mạch nhạy cảm. Tầng thứ ba là điốt Schottky (D3, N5817) chống cắm ngược cực nguồn. Quan trọng nhất, tầng thứ tư là IC chống phóng tĩnh điện chuyên dụng USBLC6-2SC6 (U2) đặt sát đầu cắm, ghim các xung ESD biên độ hàng kilovolt xuống đất trước khi chúng kịp phá hủy các đường tín hiệu dữ liệu USB và nguồn.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.7\linewidth]{Thuc_Hanh/Image/USB_C.png}
+    \caption{Khối ngõ vào USB-C với chuỗi bảo vệ nhiều tầng}
+    \label{Hình 4.2}
+\end{figure}
+
+Điểm mạnh của thiết kế khối nguồn ngõ vào là độ an toàn cao, chống được hầu hết các sự cố điện thường gặp ngoài hiện trường (chập, cắm ngược, ESD, nhiễu). Điểm yếu là việc thêm nhiều linh kiện bảo vệ làm tăng chi phí và chiếm thêm diện tích mạch; tuy nhiên trong bối cảnh thiết bị phải hoạt động 24/7 trong môi trường chuồng trại ẩm ướt và nhiều nhiễu, sự đánh đổi này hoàn toàn xứng đáng.
+
+\subsubsection{Khối sạc pin và quản lý nguồn pin Li-ion}
+Vì Node được thiết kế để hoạt động độc lập bằng pin ngoài thực địa, khối sạc và bảo vệ pin đóng vai trò sống còn. Trung tâm của khối là IC sạc tuyến tính TP4056 (U3, gói ESOP8 có tản nhiệt đáy), chuyên dụng cho pin Lithium một cell. TP4056 thực thi thuật toán sạc hai giai đoạn dòng không đổi / áp không đổi (CC/CV) như đã phân tích ở Chương 3: dòng sạc được lập trình qua điện trở $R_{PROG}$ (R13) theo công thức $I_{CHG} = 1200/R_{PROG}$, và quá trình sạc tự kết thúc khi điện áp pin đạt $4{,}2\,\text{V}$ và dòng sụt xuống dưới ngưỡng. Hai đèn LED chỉ thị (D7 BLUE cho trạng thái đang sạc CHRG, và đường STDBY báo sạc đầy) cung cấp phản hồi trực quan cho người vận hành.
+
+Một linh kiện quan trọng đi kèm là MOSFET kênh P AO3401A (Q1) đặt trên đường dẫn nguồn hệ thống V\_SYS. Linh kiện này thực hiện chức năng định tuyến nguồn và chống dòng ngược (ideal-diode / power-path): khi có nguồn USB, hệ thống được cấp điện từ USB đồng thời sạc pin; khi rút USB, MOSFET dẫn để pin cấp điện cho tải, đồng thời ngăn dòng chảy ngược từ pin về cổng USB. Cấu trúc này cho phép thiết bị chuyển nguồn liền mạch giữa USB và pin mà không gây gián đoạn hoạt động -- một yêu cầu thiết yếu cho hệ giám sát liên tục \cite{texas2018battery}.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.75\linewidth]{Thuc_Hanh/Image/charge.png}
+    \caption{Khối sạc pin Li-ion dùng TP4056 và MOSFET định tuyến nguồn AO3401A}
+    \label{Hình 4.3}
+\end{figure}
+
+Điểm mạnh của khối sạc là tích hợp đầy đủ, giá thành thấp và dễ kiểm soát; thuật toán CC/CV bảo vệ tốt tuổi thọ pin. Điểm yếu cố hữu của IC sạc tuyến tính là tỏa nhiệt khi sạc dòng lớn (năng lượng dư biến thành nhiệt trên IC), do đó thiết kế phải chú ý diện tích đồng tản nhiệt dưới gói ESOP8. Lựa chọn TP4056 là hợp lý cho dòng sạc vừa phải và độ phức tạp thấp của một thiết bị một cell.
+
+\subsubsection{Khối ổn áp hạ áp LDO}
+Điện áp pin Li-ion biến thiên trong dải rộng từ $4{,}2\,\text{V}$ (đầy) xuống $3{,}0\,\text{V}$ (cạn), trong khi vi điều khiển, cảm biến và module LoRa đều yêu cầu một mức $3{,}3\,\text{V}$ ổn định. Khối ổn áp tuyến tính hạ áp (LDO) đảm nhiệm việc tạo ra điện áp phẳng này. Như đã luận giải kỹ ở Chương 3, đề tài lựa chọn IC LDO AP2112K-3.3 (U4) thay cho dòng AMS1117 phổ biến nhưng tốn điện. AP2112K dùng phần tử dẫn là MOSFET kênh P nên có điện áp rơi (dropout) cực thấp chỉ khoảng $250\,\text{mV}$ ở dòng tải $600\,\text{mA}$, và quan trọng hơn là dòng tĩnh ($I_Q$) chỉ vào khoảng $55\,\mu\text{A}$ \cite{diodes2015ap2112}. Điện áp rơi thấp đồng nghĩa với việc hệ thống vẫn duy trì được $3{,}3\,\text{V}$ ngay cả khi pin đã xả xuống mức thấp, tận dụng tối đa dung lượng pin; còn dòng tĩnh thấp giúp giảm hao phí ở trạng thái chờ. Hai tụ điện $22\,\mu\text{F}$ (C2, C3) ở ngõ vào và ngõ ra bảo đảm tính ổn định của vòng hồi tiếp và lọc gợn sóng. Một đèn LED xanh (D2) báo hiệu nguồn $3{,}3\,\text{V}$ đã sẵn sàng.
+
+Điểm mạnh của giải pháp LDO là đơn giản, không sinh nhiễu chuyển mạch (khác với nguồn switching), rất phù hợp cho mạch có khối vô tuyến nhạy nhiễu như LoRa. Điểm yếu là hiệu suất giảm khi chênh lệch áp vào -- ra lớn (năng lượng dư tỏa thành nhiệt); tuy nhiên với chênh lệch nhỏ giữa pin và $3{,}3\,\text{V}$, hiệu suất của AP2112K trong ứng dụng này là chấp nhận được.
+
+\subsubsection{Khối vi điều khiển trung tâm ESP32-S3 và mạch ngoại vi}
+Trái tim xử lý của Node là module ESP32-S3-WROOM-1 (U1) đã được biện luận lựa chọn ở Chương 3. Trong sơ đồ nguyên lý, ngoài bản thân module, khối này còn bao gồm các mạch ngoại vi thiết yếu để vi điều khiển hoạt động ổn định và nạp được firmware. Chân Enable (EN) được kéo lên $3{,}3\,\text{V}$ qua điện trở $10\,\text{k}\Omega$ (R10) kết hợp tụ $1\,\mu\text{F}$ (C4) tạo thành mạch reset nguồn (power-on reset) bảo đảm chip khởi động sạch; nút nhấn RESET (SW1) cho phép khởi động lại thủ công. Nút BOOT (SW3) nối chân GPIO0 cho phép đưa chip vào chế độ nạp firmware. Các tụ lọc nguồn $100\,\text{nF}$ và $10\,\mu\text{F}$ (C5, C6) đặt sát chân nguồn module để khử nhiễu cao tần và ổn định điện áp khi dòng tải biến động đột ngột (decoupling).
+
+Để phục vụ nạp và gỡ lỗi, một đầu cắm lập trình (J1, Conn\_02x03) đưa ra các đường UART (TXD0/RXD0) và các tín hiệu điều khiển nạp. Ngoài ra, một nút nhấn người dùng USER\_SW (SW2, qua chân có điện trở kéo lên R11 và bảo vệ ESD D6) được bố trí để phục vụ các thao tác tương tác tại chỗ như hiệu chỉnh hoặc kích hoạt chế độ kiểm thử. Mỗi nút nhấn và đường tín hiệu nhạy cảm đều được gắn điốt bảo vệ ESD (các linh kiện ESD9B3.3ST5G), thể hiện sự nhất quán trong triết lý thiết kế chống chịu môi trường khắc nghiệt.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.55\linewidth]{Thuc_Hanh/Image/esp32s3.jpg}
+    \caption{Module ESP32-S3-WROOM-1 và các mạch ngoại vi (reset, boot, nạp, lọc nguồn)}
+    \label{Hình 4.4}
+\end{figure}
+
+Điểm mạnh của khối xử lý là năng lực tính toán lõi kép mạnh mẽ, bộ nhớ dồi dào, tích hợp sẵn bộ tăng tốc mã hóa và USB gốc, cùng hệ sinh thái phần mềm ESP-IDF trưởng thành. Điểm cần lưu ý là module có khá nhiều chân và mức tiêu thụ ở trạng thái hoạt động không nhỏ, đòi hỏi thiết kế nguồn và bố trí chân cẩn thận; tuy nhiên các khả năng tiết kiệm điện ở chế độ ngủ sâu bù đắp tốt cho điều này.
+
+\subsubsection{Khối cảm biến, bus I2C và khối thời gian thực}
+Khối cảm biến hiện thực hóa các lựa chọn ở Chương 3. Ba cảm biến vi khí hậu SHT31, BMP180 và BH1750 cùng IC thời gian thực DS3231 được mắc trên bus I2C dùng chung, với các điện trở kéo lên $4{,}7\,\text{k}\Omega$ (R16, R17). Mỗi cảm biến được đưa ra một đầu nối riêng (các đầu nối J14--J19 dạng Conn\_01x05 và Conn\_01x04, J12/J13 dạng Conn\_01x06 cho RTC) cho phép tháo lắp linh hoạt, thuận tiện cho việc thay thế hoặc bố trí cảm biến ở các vị trí khác nhau trong vỏ hộp. Cách đưa cảm biến ra đầu nối thay vì hàn cứng trên bo là một quyết định thực dụng: nó cho phép đặt cảm biến ánh sáng hướng ra ngoài, cảm biến nhiệt -- ẩm ở vị trí thông thoáng, đồng thời dễ thay khi cảm biến hỏng.
+
+Hai cảm biến khí tương tự MQ-135 (đo $NH_3$, đầu nối J9) và CH4 (đầu nối J11) đưa tín hiệu điện áp về các chân ADC của ESP32-S3; cảm biến CO2 giao tiếp số qua UART (đầu nối J7/J8). Bên cạnh đó, bo mạch còn trang bị một đầu nối QWIIC tiêu chuẩn (J4) với các điện trở kéo lên $2{,}2\,\text{k}\Omega$ (R7, R8) tuân theo quy ước màu dây của hệ sinh thái QWIIC (GND đen, VCC đỏ, SDA xanh dương, SCL vàng), cho phép cắm nóng (hot-plug) thêm các cảm biến I2C mở rộng trong tương lai mà không cần sửa mạch -- một thiết kế hướng tới khả năng mở rộng.
+
+\begin{figure}[H]
+    \centering
+    \IfFileExists{Thuc_Hanh/Image/Ch4_Schematic_Sensor.png}{\includegraphics[width=0.9\linewidth]{Thuc_Hanh/Image/Ch4_Schematic_Sensor.png}}{\fbox{\parbox[c][4cm][c]{0.88\linewidth}{\centering\itshape (Chèn ảnh) Trích sơ đồ nguyên lý khối cảm biến và bus I2C dùng chung: SHT31, BMP180, BH1750, DS3231 cùng điện trở kéo lên $4{,}7\,k\Omega$ và các đầu nối J12--J19 --- lưu thành \texttt{Ch4\_Schematic\_Sensor.png}}}}
+    \caption{Sơ đồ nguyên lý khối cảm biến và bus I2C dùng chung của Node}
+    \label{fig:ch4_sensor}
+\end{figure}
+
+Điểm mạnh của thiết kế khối cảm biến là tính module hóa và khả năng mở rộng cao, cùng việc tách bạch giao tiếp số (I2C, UART) và tương tự (ADC) theo đúng đặc tính từng cảm biến. Điểm yếu là việc dùng nhiều đầu nối làm tăng số điểm tiếp xúc cơ khí -- nơi tiềm ẩn rủi ro tiếp xúc kém trong môi trường rung động và ẩm; điều này được khắc phục một phần bằng việc phủ keo chống ẩm sau khi lắp ráp.
+
+\subsubsection{Khối truyền thông vô tuyến LoRa}
+Module LoRa SX1278 được kết nối với ESP32-S3 qua giao diện SPI cùng các chân điều khiển RESET và ngắt DIO0, thông qua các đầu cắm J3/J10 (Conn\_01x08). Việc bố trí LoRa dưới dạng module cắm rời (thay vì hàn chip SX1278 trực tiếp lên bo) là một lựa chọn cân nhắc giữa độ phức tạp thiết kế và tính linh hoạt: module rời đã được nhà sản xuất phối hợp trở kháng và kiểm định sẵn phần cao tần, giúp giảm rủi ro thiết kế RF -- vốn là phần khó nhất của một bo mạch vô tuyến -- đồng thời cho phép thay đổi module hoặc băng tần dễ dàng. Đường tín hiệu SPI được giữ ngắn và tránh chạy song song với các đường nhiễu để bảo toàn tính toàn vẹn tín hiệu ở tốc độ cao.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.6\linewidth]{Thuc_Hanh/Image/lora.png}
+    \caption{Module thu phát vô tuyến LoRa kết nối qua SPI và chân ngắt DIO0}
+    \label{fig:ch4_lora}
+\end{figure}
+
+Điểm mạnh là độ tin cậy cao của phần RF và tính linh hoạt khi nâng cấp; điểm yếu là đầu cắm module làm tăng chiều cao tổng thể và một điểm tiếp xúc cơ khí nữa cần được cố định chắc chắn.
+
+\subsubsection{Khối chấp hành và chỉ thị trạng thái}
+Khối chấp hành gồm ba kênh điều khiển Act1, Act2, Act3 (các đầu nối J20, J21, J22 dạng Conn\_01x03) đưa tín hiệu mức logic ra các module rơ-le bên ngoài. Việc dùng ba đầu nối ba chân (tín hiệu, nguồn, đất) cho phép cấp nguồn và điều khiển module rơ-le ngoài một cách gọn gàng. Thiết kế tách ba kênh độc lập, như đã nêu ở Chương 3, cho phép FSM điều khiển riêng rẽ quạt hút, phun sương và đèn sưởi.
+
+Về chỉ thị trạng thái, ngoài các LED nguồn và LED sạc, bo mạch tích hợp một đèn LED RGB (D1, CLV1L-FKB) điều khiển qua ba chân GPIO (R\_LED, G\_LED, B\_LED) qua các điện trở hạn dòng $1\,\text{k}\Omega$. Đèn RGB cho phép mã hóa nhiều trạng thái hệ thống bằng màu sắc (ví dụ: xanh = an toàn, vàng = cảnh báo, đỏ = khẩn cấp, nhấp nháy = đang truyền), cung cấp một kênh phản hồi trực quan giàu thông tin ngay tại hiện trường mà không cần thiết bị phụ trợ.
+
+Điểm mạnh của khối này là khả năng điều khiển đa kênh và phản hồi trạng thái phong phú; điểm yếu là tín hiệu điều khiển rơ-le ở mức logic cần module rơ-le ngoài có cách ly quang (opto-isolation) để bảo vệ vi điều khiển khỏi nhiễu đóng cắt và điện áp cao từ tải cơ điện -- đây là lưu ý quan trọng khi triển khai thực tế.
+
+\subsubsection{Thiết kế và quy hoạch mạch in (PCB Layout)}
+Sau khi hoàn thiện sơ đồ nguyên lý, toàn bộ linh kiện được quy hoạch lên một bo mạch in hai lớp (2-layer FR4) với kích thước khoảng $78 \times 80\,\text{mm}$. Quá trình layout không đơn thuần là sắp xếp linh kiện sao cho vừa, mà phải tuân thủ nghiêm ngặt các nguyên tắc về tính toàn vẹn tín hiệu và tương thích điện từ (EMI/EMC) đã nêu trong yêu cầu thiết kế ở Chương 3.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.9\linewidth]{Thuc_Hanh/Image/PCB.png}
+    \caption{Quy hoạch mạch in (PCB Layout) hai lớp của thiết bị Node}
+    \label{Hình 4.7}
+\end{figure}
+
+Nguyên tắc quan trọng nhất được áp dụng là thiết lập vùng cấm đồng (Keep-out Zone) tại khu vực ăng-ten của module ESP32-S3 và module LoRa. Khu vực này tuyệt đối không phủ lớp đồng nền (ground pour) và không cho đường mạch nào chạy qua, nhằm tránh hiện tượng phản xạ và hấp thụ năng lượng cao tần làm suy giảm hiệu suất phát xạ và độ nhạy thu của ăng-ten. Thứ hai, các đường nguồn được vẽ rộng để giảm sụt áp và trở kháng, trong khi một mặt phẳng đất (ground plane) liền mạch ở lớp dưới đóng vai trò vừa là đường về dòng điện trở kháng thấp vừa là lớp chắn nhiễu. Thứ ba, các tụ lọc nguồn (decoupling) được đặt sát chân nguồn của các IC để khử nhiễu hiệu quả nhất. Thứ tư, khối nguồn công suất (sạc, LDO) được bố trí tách biệt khỏi khối tín hiệu nhạy cảm và khối cao tần để hạn chế nhiễu chéo (cross-talk). Cuối cùng, bốn lỗ bắt vít (H1--H5) ở các góc bảo đảm cố định cơ học chắc chắn bo mạch vào vỏ hộp.
+
+Sau khi gia công, bo mạch được hàn linh kiện dán (SMD) bằng kỹ thuật khò nhiệt, lắp vào vỏ hộp in 3D và phủ một lớp keo chống ẩm (conformal coating) để bảo vệ trong môi trường độ ẩm cao, nhiều khí ăn mòn của chuồng trại. Bảng \ref{Bảng 4.1} tổng hợp các linh kiện chính của thiết bị Node theo từng khối chức năng, đóng vai trò như một bảng kê vật tư (BOM) rút gọn.
+
+\begin{table}[H]
+\centering
+\caption{Tổng hợp linh kiện chính của thiết bị Node theo khối chức năng}
+\label{Bảng 4.1}
+\renewcommand{\arraystretch}{1.4}
+\begin{tabular}{|p{3.0cm}|p{4.6cm}|p{5.6cm}|}
+\hline
+\textbf{Khối chức năng} & \textbf{Linh kiện chính} & \textbf{Vai trò} \\ \hline
+Ngõ vào nguồn & USB-C J2, Polyfuse, FB1, USBLC6-2SC6 & Cấp nguồn + bảo vệ quá dòng/ESD/nhiễu \\ \hline
+Sạc \& quản lý pin & TP4056, AO3401A & Sạc CC/CV, định tuyến nguồn pin/USB \\ \hline
+Ổn áp & AP2112K-3.3, tụ 22$\mu$F & Tạo nguồn 3,3V dropout thấp, $I_Q$ thấp \\ \hline
+Vi điều khiển & ESP32-S3-WROOM-1 & Xử lý trung tâm, FreeRTOS, mã hóa \\ \hline
+Cảm biến vi khí hậu & SHT31, BMP180, BH1750 & Đo nhiệt-ẩm, áp suất, ánh sáng (I2C) \\ \hline
+Cảm biến khí & MQ-135, CH4, CO2 & Đo $NH_3$, $CH_4$ (ADC), $CO_2$ (UART) \\ \hline
+Thời gian thực & DS3231 & Nhãn thời gian chống Replay \\ \hline
+Vô tuyến & Module LoRa SX1278 & Truyền thông tầm xa (SPI) \\ \hline
+Chấp hành \& chỉ thị & Act1--3, LED RGB CLV1L-FKB & Điều khiển rơ-le, báo trạng thái \\ \hline
+\end{tabular}
+\end{table}
+
+\lstset{
+    basicstyle=\ttfamily\footnotesize,
+    keywordstyle=\bfseries,
+    breaklines=true,
+    frame=single,
+    captionpos=b,
+    columns=fullflexible,
+    showstringspaces=false
+}
+
+\subsection{Triển khai phần mềm hệ thống}
+Nếu phần cứng là thể xác thì phần mềm chính là linh hồn của thiết bị Điện toán biên. Phần này trình bày chi tiết quá trình hiện thực hóa toàn bộ firmware cho Node, firmware cho Gateway, lớp tích hợp đám mây và công cụ kiểm thử. Do triết lý "tập trung trí tuệ tại Node", phần lớn nội dung tập trung vào firmware Node -- nơi diễn ra việc thu thập, lọc, ra quyết định, mã hóa, truyền tin và quản lý năng lượng.
+
+\subsubsection{Môi trường phát triển và tổ chức mã nguồn}
+Toàn bộ firmware được phát triển trên nền tảng ESP-IDF phiên bản 6.0 -- bộ công cụ phát triển chính thức của Espressif dành cho dòng chip ESP32, tích hợp sẵn nhân FreeRTOS, các trình điều khiển ngoại vi, ngăn xếp mạng và thư viện mật mã. So với việc lập trình trên nền Arduino, ESP-IDF cho phép kiểm soát ở mức thấp các tài nguyên hệ thống -- điều bắt buộc với một ứng dụng đòi hỏi tối ưu năng lượng và thời gian thực như đề tài. Mã nguồn được tổ chức theo mô hình thành phần (component-based) của ESP-IDF, trong đó mỗi khối chức năng được đóng gói thành một module độc lập với phần khai báo (header) và phần hiện thực tách bạch, giúp mã dễ đọc, dễ kiểm thử và dễ tái sử dụng.
+
+Hệ thống phần mềm được chia thành ba dự án tách biệt: firmware Node (thư mục \texttt{NodeSensor}), firmware Gateway (thư mục \texttt{LoraGateway}) và công cụ kiểm thử trên máy tính (thư mục \texttt{HIL\_Tool}). Bảng \ref{Bảng 4.2} liệt kê các module mã nguồn chính của firmware Node cùng vai trò của chúng, cho thấy sự phân tách trách nhiệm rõ ràng trong kiến trúc phần mềm.
+
+\begin{table}[H]
+\centering
+\caption{Tổ chức các module mã nguồn chính của firmware Node}
+\label{Bảng 4.2}
+\renewcommand{\arraystretch}{1.4}
+\begin{tabular}{|p{3.4cm}|p{9.0cm}|}
+\hline
+\textbf{Module} & \textbf{Vai trò} \\ \hline
+\texttt{main.c} & Khởi tạo hệ thống, tạo các tác vụ FreeRTOS, vòng đời chu kỳ \\ \hline
+\texttt{sht3x, bmp180, bh1750} & Driver các cảm biến vi khí hậu trên bus I2C \\ \hline
+\texttt{filters.c/.h} & Thư viện bộ lọc số (EMA, MA, Median, Kalman) \\ \hline
+\texttt{packet.c/.h} & Định nghĩa cấu trúc gói tin, đóng/mở gói \\ \hline
+\texttt{crypto.c/.h} & Lớp mã hóa AEAD trừu tượng (AES-128-GCM / ASCON) \\ \hline
+\texttt{ascon.c/.h} & Hiện thực thuật toán mật mã hạng nhẹ ASCON-128 \\ \hline
+\texttt{sx127x.c/.h} & Driver điều khiển module LoRa SX1278 qua SPI \\ \hline
+\texttt{board\_pins.h} & Khai báo tập trung bản đồ chân (pin-map) \\ \hline
+\end{tabular}
+\end{table}
+
+\subsubsection{Triển khai lớp driver cảm biến}
+Lớp driver là cầu nối giữa phần mềm và phần cứng cảm biến, và là nơi đầu tiên dữ liệu thô được sinh ra -- do đó chất lượng của nó quyết định độ tin cậy của mọi xử lý phía sau. Một thách thức thực tế là hệ thống có nhiều cảm biến trên cùng bus I2C, nên firmware triển khai cơ chế tự dò địa chỉ (auto-probe) khi khởi động: vi điều khiển lần lượt "ping" các địa chỉ đã biết của từng cảm biến và đọc thanh ghi nhận dạng để xác nhận đúng thiết bị hiện diện, sau đó ghi ra log danh sách cảm biến tìm thấy. Nhờ vậy, nếu một cảm biến vắng mặt hoặc hỏng, firmware vẫn khởi động bình thường và báo cáo rõ tình trạng thay vì treo cứng -- đúng nguyên tắc "lỗi mềm" (graceful degradation).
+
+Driver cảm biến cũng phải xử lý các đặc thù riêng của từng linh kiện. Với SHT31, mỗi cặp byte dữ liệu trả về kèm một byte CRC, được driver kiểm tra ngay để loại các khung lỗi do nhiễu bus. Với BMP180, 11 hệ số hiệu chỉnh được đọc \emph{một lần} lúc khởi tạo bằng một giao dịch đọc liên tục (burst read) 22 byte -- một bài học rút ra trong quá trình phát triển, bởi việc đọc rời từng hệ số dễ gây lệch dữ liệu và cho ra giá trị nhiệt độ sai lệch hàng trăm độ. Với các cảm biến khí tương tự (MQ-135, CH4), driver đọc giá trị qua bộ ADC của ESP32-S3 và quy đổi sang nồng độ theo đường đặc tuyến; còn cảm biến CO2 được đọc qua giao tiếp UART. Đoạn mã \ref{lst:probe} minh họa cấu trúc rút gọn của hàm dò và đọc cảm biến.
+
+\begin{lstlisting}[language=C, caption={Cơ chế dò và đọc cảm biến với xử lý lỗi mềm}, label={lst:probe}]
+typedef struct {
+    bool   present;        // ket qua auto-probe
+    float  value;          // gia tri da chuyen doi
+    bool   valid;          // CRC/ham doc thanh cong
+} sensor_reading_t;
+
+void sensors_read_all(node_data_t *d) {
+    if (sht31.present)
+        d->th_ok  = sht3x_read(&d->temp, &d->hum);   // co kiem CRC
+    if (bmp180.present)
+        d->p_ok   = bmp180_read(&d->press);          // bu nhiet
+    if (bh1750.present)
+        d->lux_ok = bh1750_read(&d->lux);
+    d->nh3 = adc_to_ppm(adc_read(MQ135_CH));         // cam bien khi
+    // ... cam bien khong san sang -> danh dau invalid, KHONG treo
+}
+\end{lstlisting}
+
+\subsubsection{Triển khai thư viện bộ lọc theo từng tín hiệu}
+Như đã thiết kế ở Chương 3, mỗi tín hiệu được làm sạch bằng một bộ lọc phù hợp đặc tính vật lý. Thư viện \texttt{filters.c} hiện thực bốn loại bộ lọc (EMA, trung bình trượt, trung vị, Kalman 1D) sau một giao diện thống nhất gồm ba hàm: \texttt{filter\_init} khởi tạo trạng thái, \texttt{filter\_apply} đưa một mẫu mới vào và trả về giá trị đã lọc, \texttt{filter\_name} trả về tên bộ lọc phục vụ ghi log. Cách trừu tượng hóa này cho phép gán bộ lọc cho từng tín hiệu chỉ bằng một dòng cấu hình, đồng thời dễ dàng thay đổi hoặc thử nghiệm bộ lọc khác mà không sửa logic nghiệp vụ. Cấu hình mặc định gán EMA cho nhiệt độ và độ ẩm, trung bình trượt cho áp suất, và trung vị cho ánh sáng.
+
+Một chi tiết triển khai quan trọng là trạng thái của mỗi bộ lọc được lưu trong vùng nhớ RTC (thuộc tính \texttt{RTC\_DATA\_ATTR}) để không bị xóa khi vi điều khiển vào chế độ ngủ sâu và reset. Nhờ vậy, bộ lọc duy trì được tính liên tục theo thời gian thực qua các chu kỳ ngủ -- nếu không, mỗi lần thức dậy bộ lọc sẽ bị khởi tạo lại và mất hết "trí nhớ" làm mượt. Firmware đồng thời phát ra cả giá trị thô lẫn giá trị đã lọc trong gói telemetry, cho phép công cụ trên máy tính vẽ song song hai đường để đánh giá trực quan hiệu quả lọc (sẽ trình bày ở Chương 5).
+
+\subsubsection{Triển khai máy trạng thái điều khiển biên và khối chấp hành}
+Trái tim của Điện toán biên là máy trạng thái hữu hạn (FSM) ra quyết định, được hiện thực trong tác vụ \texttt{Task\_Edge\_FSM} chạy trên Core 1 với mức ưu tiên cao nhất. Tại mỗi chu kỳ, sau khi có dữ liệu đã lọc, FSM tính chỉ số nhiệt ẩm THI rồi đối chiếu đồng thời nhiệt độ, độ ẩm, nồng độ $NH_3$ và THI với ma trận ngưỡng đã thiết lập (Bảng \ref{Bảng 3.6}). Kết quả là việc chuyển trạng thái giữa ba mức AN TOÀN -- CẢNH BÁO -- KHẨN CẤP, kèm theo việc điều khiển các kênh chấp hành Act1--Act3.
+
+Để tránh hiện tượng rơ-le đóng/cắt liên tục khi giá trị đo dao động sát ngưỡng (chattering), FSM cài đặt cơ chế trễ (hysteresis): ngưỡng để chuyển lên trạng thái nguy hiểm hơn cao hơn ngưỡng để hạ xuống trạng thái an toàn hơn một khoảng nhất định. Điều này bảo vệ tuổi thọ cơ học của rơ-le và tránh gây sốc cho thiết bị cơ điện. Toàn bộ chuỗi từ lúc đọc cảm biến vượt ngưỡng đến khi chân GPIO đóng mạch rơ-le được đo và bảo đảm hoàn tất dưới 50 ms -- chỉ tiêu tới hạn của hệ thống. Đoạn mã \ref{lst:fsm} minh họa lõi logic của FSM.
+
+\begin{lstlisting}[language=C, caption={Lõi logic máy trạng thái điều khiển biên}, label={lst:fsm}]
+edge_state_t fsm_update(node_data_t *d, edge_state_t cur) {
+    float thi = 0.8f*d->temp + (d->hum/100.0f)*(d->temp - 14.4f) + 46.4f;
+    if (d->temp > 35.0f || d->nh3 > 25.0f || thi > 78.0f) {
+        actuator_set(ACT_ALL, ON);     // bat toan bo quat + phun suong
+        return STATE_EMERGENCY;
+    } else if (d->temp > 32.0f || d->nh3 > 20.0f || thi > 72.0f) {
+        actuator_set(ACT_FAN_LOW, ON); // canh bao: quat muc thap
+        return STATE_WARNING;
+    } else if (cur != STATE_SAFE && below_hysteresis(d)) {
+        actuator_set(ACT_ALL, OFF);
+        return STATE_SAFE;
+    }
+    return cur;                         // giu trang thai (chong chattering)
+}
+\end{lstlisting}
+
+\subsubsection{Triển khai đóng gói và mã hóa dữ liệu (AEAD)}
+Trước khi truyền qua môi trường vô tuyến mở, dữ liệu phải được đóng gói và mã hóa. Firmware định nghĩa cấu trúc gói tin gồm hai phần: phần tiêu đề (header) ở dạng bản rõ chứa các trường định danh (magic nhận dạng giao thức, phiên bản, mã thuật toán mã hóa, mã định danh Node, độ dài tải trọng và một số ngẫu nhiên nonce), và phần tải trọng (payload) chứa dữ liệu cảm biến cùng nhãn thời gian. Header để ở dạng bản rõ vì Gateway cần đọc được mã định danh và thuật toán \emph{trước khi} giải mã; tuy nhiên header vẫn được đưa vào quá trình xác thực dưới dạng dữ liệu liên kết (Associated Data), nên mọi sửa đổi header đều bị phát hiện.
+
+Điểm nổi bật của đề tài là hiện thực \emph{hai} thuật toán mã hóa có xác thực (AEAD) có thể lựa chọn: AES-128 ở chế độ GCM và ASCON-128. Chế độ GCM mở rộng thuật toán AES-128 (đã phân tích cấu trúc toán học ở Chương 2) bằng cách bổ sung một thẻ xác thực (authentication tag) 16 byte, qua đó vừa bảo mật nội dung vừa bảo đảm tính toàn vẹn -- chống lại cả nghe lén lẫn giả mạo \cite{mcgrew2004galois}. Trên ESP32-S3, AES-128-GCM được hiện thực thông qua giao diện mật mã PSA Crypto của ESP-IDF v6, tận dụng bộ tăng tốc mã hóa phần cứng nên thời gian thực thi rất nhỏ. ASCON-128 -- thuật toán thắng cuộc thi mật mã hạng nhẹ của Viện NIST \cite{dobraunig2021ascon, turan2023lightweight} -- được hiện thực bằng phần mềm thuần, tối ưu cho thiết bị tài nguyên hạn chế với trạng thái nhỏ và không cần bảng tra lớn. Việc cung cấp cả hai cho phép đối chứng trực tiếp giữa một thuật toán tiêu chuẩn được tăng tốc phần cứng và một thuật toán hạng nhẹ chạy phần mềm (sẽ so sánh định lượng ở Chương 5). Cả hai được gói sau một giao diện trừu tượng chung, định tuyến theo trường mã thuật toán trong header, nên phần nghiệp vụ chỉ cần chọn thuật toán qua một hằng số cấu hình.
+
+% ===================================================================
+% PlantUML cho Hình 4.8 - render và luu thanh: Thuc_Hanh/Image/Ch4_Packet.png
+% @startuml
+% skinparam backgroundColor white
+% rectangle "HEADER (ban ro = AAD)\nmagic | ver | algo | node_id | plen | nonce[16]" as H
+% rectangle "PAYLOAD (ma hoa)\nT,H,P,Lux,NH3,CH4,CO2 | THI | trang thai | timestamp" as P
+% rectangle "TAG[16]\n(xac thuc AEAD)" as T
+% H -right-> P
+% P -right-> T
+% note bottom of H : Header KHONG ma hoa nhung\nDUOC bao ve toan ven qua AAD
+% @enduml
+% ===================================================================
+\begin{figure}[H]
+    \centering
+    \IfFileExists{Thuc_Hanh/Image/Ch4_Packet.png}{\includegraphics[width=0.9\linewidth]{Thuc_Hanh/Image/Ch4_Packet.png}}{\fbox{\parbox[c][3.5cm][c]{0.88\linewidth}{\centering\itshape (Render từ mã PlantUML phía trên) Cấu trúc khung tin AEAD: HEADER (AAD) -- CIPHERTEXT -- TAG[16] --- lưu thành \texttt{Ch4\_Packet.png}}}}
+    \caption{Cấu trúc gói tin AEAD: header (AAD) + payload mã hóa + thẻ xác thực}
+    \label{fig:ch4_packet}
+\end{figure}
+
+Tích hợp cùng cơ chế mã hóa là giao thức chống tấn công phát lại dựa trên nhãn thời gian. Mỗi gói tin mang một nhãn thời gian lấy từ RTC DS3231; phía Gateway sau khi giải mã sẽ so sánh nhãn thời gian này với đồng hồ của nó, và chỉ chấp nhận gói nếu độ lệch nằm trong cửa sổ an toàn $\Delta t < 5\,\text{s}$. Nhờ thẻ xác thực AEAD, kẻ tấn công không thể sửa nhãn thời gian mà không làm hỏng thẻ, nên mọi gói phát lại đều mang nhãn thời gian cũ và bị loại bỏ. Sự kết hợp giữa mã hóa AEAD và nhãn thời gian tạo nên một lớp bảo vệ hoàn chỉnh về cả ba mặt: bảo mật, toàn vẹn và tính mới của dữ liệu.
+
+\subsubsection{Triển khai truyền thông LoRa và cơ chế xác nhận (ACK)}
+Driver LoRa (\texttt{sx127x.c}) điều khiển module SX1278 qua SPI để cấu hình các thanh ghi (tần số, hệ số trải phổ, băng thông, công suất phát), ghi gói vào bộ đệm FIFO và phát đi, cũng như chuyển sang chế độ thu để nhận. Một bài học triển khai quan trọng là vòng chờ phát/thu không được dùng vòng lặp bận chiếm CPU; thay vào đó firmware dựa vào ngắt phần cứng DIO0 (báo sự kiện TxDone/RxDone) kết hợp với bộ định thời \texttt{esp\_timer} để áp đặt thời hạn (timeout) theo thời gian tuyệt đối. Cách này vừa giải phóng CPU cho các tác vụ khác trong lúc chờ vô tuyến, vừa tránh được lỗi treo CPU do cấu hình nhịp hệ thống không phù hợp.
+
+Sau khi phát gói, Node không coi như đã hoàn tất mà chờ một gói xác nhận (ACK) từ Gateway, biến liên kết một chiều thành một cái bắt tay hai chiều. Gói ACK là một khung ngắn có mã kiểm tra CRC8, mang về trạng thái xử lý của Gateway, các chỉ số RSSI/SNR mà Gateway đo được trên đường lên, và mốc thời gian hiện tại của Gateway. Hàm \texttt{send\_with\_ack} quản lý toàn bộ chu trình: phát gói, chuyển sang thu, chờ ACK trong một khoảng thời gian định trước; nếu hết thời gian mà không có ACK hợp lệ, Node sẽ thử lại một số lần giới hạn, và nếu vẫn thất bại thì kết luận mất kết nối để kích hoạt cơ chế lưu trữ ngoại tuyến. Toàn bộ chuỗi gửi -- chờ -- thử lại được thiết kế để gói gọn trong vài giây nhằm tôn trọng ngân sách thời gian của một chu kỳ.
+
+Từ cơ chế ACK, firmware khai thác thêm ba thông tin giá trị. Thứ nhất là độ trễ khứ hồi (Round-Trip Time -- RTT): Node ghi mốc thời gian bằng \texttt{esp\_timer} ngay trước khi phát và ngay khi nhận ACK, hiệu hai mốc là RTT -- một chỉ số phản ánh sức khỏe đường truyền. Thứ hai là ước lượng khoảng cách tới Gateway từ giá trị RSSI của gói ACK, dựa trên mô hình suy hao đường truyền log-distance:
+\begin{equation}
+    d = 10^{\frac{RSSI_{1m} - RSSI}{10\,n}}
+\end{equation}
+trong đó $RSSI_{1m}$ là cường độ tham chiếu đo ở cự ly 1 m và $n$ là hệ số suy hao môi trường. Thứ ba là khả năng đồng bộ thời gian: mốc thời gian trong ACK cho phép Node hiệu chỉnh đồng hồ, bổ trợ cho RTC phần cứng. Bảng \ref{Bảng 4.3} tổng hợp các tham số cấu hình lớp vật lý LoRa được sử dụng, đồng nhất giữa Node và Gateway.
+
+\begin{table}[H]
+\centering
+\caption{Tham số cấu hình lớp vật lý LoRa của hệ thống}
+\label{Bảng 4.3}
+\renewcommand{\arraystretch}{1.4}
+\begin{tabular}{|p{4.2cm}|p{3.2cm}|p{5.4cm}|}
+\hline
+\textbf{Tham số} & \textbf{Giá trị} & \textbf{Ý nghĩa} \\ \hline
+Tần số sóng mang & 433 MHz & Băng ISM, xuyên vật cản tốt \\ \hline
+Spreading Factor (SF) & 7 -- 9 & Cân bằng tầm xa và thời gian phát \\ \hline
+Băng thông (BW) & 125 kHz & Tiêu chuẩn cho ứng dụng tầm xa \\ \hline
+Coding Rate (CR) & 4/5 & Sửa lỗi tiến, ít tốn airtime \\ \hline
+Công suất phát & 17 dBm & Tầm xa trong giới hạn cho phép \\ \hline
+Sync word & 0x12 & Mạng riêng (khác LoRaWAN) \\ \hline
+\end{tabular}
+\end{table}
+
+\subsubsection{Triển khai quản lý năng lượng và cơ chế ngủ lai (Hybrid Sleep)}
+Quản lý năng lượng là yếu tố quyết định tuổi thọ pin của Node. Firmware hiện thực một mô hình ngủ lai (Hybrid Sleep) kết hợp hai chế độ ngủ của ESP32-S3 tùy theo ngữ cảnh hoạt động. Ở điều kiện bình thường khi đã gửi dữ liệu thành công và không còn dữ liệu tồn đọng, Node vào chế độ ngủ sâu (Deep Sleep) -- cắt nguồn lõi CPU và RAM, chỉ giữ lại bộ định thời RTC, hạ dòng tiêu thụ của vi điều khiển xuống mức vài $\mu A$. Ngược lại, khi đang trong trạng thái buffer dữ liệu ngoại tuyến hoặc cần phản ứng nhanh, Node dùng chế độ ngủ nhẹ (Light Sleep) -- giữ nguyên RAM và trạng thái RTOS, cho phép thức dậy nhanh mà không mất dữ liệu trong bộ đệm.
+
+Thách thức lớn nhất của Deep Sleep là chip bị reset hoàn toàn mỗi khi thức dậy, làm mất sạch biến trong RAM thường. Firmware giải quyết bằng cách khai báo các biến trạng thái cốt lõi với thuộc tính \texttt{RTC\_DATA\_ATTR} để chúng nằm trong vùng RTC RAM không bị xóa qua Deep Sleep: bộ đếm số lần khởi động, số lần watchdog can thiệp, tổng số gói gửi và số ACK nhận được, chuỗi mất kết nối liên tiếp, số thứ tự gói, mốc thời gian cơ sở và trạng thái các bộ lọc. Nhờ vậy, dù chip reset mỗi chu kỳ, Node vẫn duy trì được tính liên tục về mặt logic nghiệp vụ. Việc thức dậy được kích hoạt theo hai nguồn song song -- bộ định thời (lấy mẫu định kỳ) hoặc sự kiện ngắt ngoài qua chân DIO0/SQW (phản ứng khẩn cấp), đúng tinh thần "ngủ định kỳ kết hợp thức theo sự kiện" đã nêu trong phạm vi đề tài ở Chương 1.
+
+% ===================================================================
+% PlantUML cho Hình 4.9 - render va luu thanh: Thuc_Hanh/Image/Ch4_SleepFSM.png
+% @startuml
+% skinparam backgroundColor white
+% [*] --> ACTIVE
+% state ACTIVE : Doc-Loc-FSM-Ma hoa-Gui
+% state LIGHT_SLEEP : Giu RAM+RTOS\n(khi co buffer offline)
+% state DEEP_SLEEP : Cat CPU/RAM\n(khi online, buffer rong)
+% ACTIVE --> DEEP_SLEEP : gui thanh cong & buffer rong
+% ACTIVE --> LIGHT_SLEEP : dang buffer / cho dong bo
+% DEEP_SLEEP --> ACTIVE : timer RTC / ngat DIO0
+% LIGHT_SLEEP --> ACTIVE : timer / ngat
+% @enduml
+% ===================================================================
+\begin{figure}[H]
+    \centering
+    \IfFileExists{Thuc_Hanh/Image/Ch4_SleepFSM.png}{\includegraphics[width=0.7\linewidth]{Thuc_Hanh/Image/Ch4_SleepFSM.png}}{\fbox{\parbox[c][3.5cm][c]{0.88\linewidth}{\centering\itshape (Render từ mã PlantUML phía trên) Máy trạng thái ngủ lai: ACTIVE $\leftrightarrow$ LIGHT\_SLEEP / DEEP\_SLEEP --- lưu thành \texttt{Ch4\_SleepFSM.png}}}}
+    \caption{Máy trạng thái quản lý năng lượng theo mô hình ngủ lai}
+    \label{fig:ch4_sleep}
+\end{figure}
+
+Cần lưu ý một điểm trung thực về mặt kỹ thuật: do thiết kế chấp nhận cấp nguồn liên tục cho mảng cảm biến khí MOX (để giữ cân bằng nhiệt), dòng tiêu thụ tổng của Node ở trạng thái chờ bị chi phối bởi cuộn nung của cảm biến khí chứ không phải bởi vi điều khiển. Vì vậy, chỉ tiêu dòng ngủ sâu mức vài $\mu A$ áp dụng cho riêng phần vi điều khiển; phần này sẽ được làm rõ và định lượng trong chương kiểm thử như một điểm đánh đổi đã được cân nhắc.
+
+\subsubsection{Triển khai lưu trữ ngoại tuyến và cơ chế store-and-forward}
+Để hiện thực tính kiên cường trước sự cố mất kết nối, firmware xây dựng cơ chế lưu trữ ngoại tuyến (offline storage) theo mô hình lưu-và-chuyển-tiếp (store-and-forward). Khi hàm \texttt{send\_with\_ack} kết luận mất kết nối (không nhận được ACK sau số lần thử quy định), thay vì vứt bỏ dữ liệu, Node sẽ ghi bản ghi hiện tại -- kèm nhãn thời gian thực từ RTC -- vào vùng lưu trữ cục bộ. Hai cơ chế lưu trữ được phối hợp: một bộ đệm vòng (ring buffer) trong RTC RAM cho các bản ghi gần nhất (sống sót qua Deep Sleep), và hệ thống tập tin SPIFFS trên bộ nhớ Flash cho lưu trữ dung lượng lớn và bền vững. Bộ đệm vòng hoạt động theo nguyên tắc FIFO và tự loại bỏ bản ghi cũ nhất khi đầy (drop-oldest), bảo đảm luôn giữ được dữ liệu mới nhất ngay cả khi mất kết nối kéo dài.
+
+Ngay khi liên kết vô tuyến được khôi phục (nhận lại được ACK), một tác vụ đồng bộ chạy nền ở mức ưu tiên thấp sẽ lần lượt đọc các bản ghi tồn đọng và gửi gối đầu (backlog) về Gateway, khôi phục tính toàn vẹn của chuỗi dữ liệu lịch sử. Việc đính kèm nhãn thời gian thực vào mỗi bản ghi là điều kiện tiên quyết để dữ liệu ngoại tuyến vẫn có giá trị khi được gửi lại sau này -- người dùng có thể tái dựng chính xác diễn biến vi khí hậu trong khoảng thời gian mất mạng.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.8\linewidth]{Thuc_Hanh/Image/LuuTruNgoaiTuyen_matLora.png}
+    \caption{Node phát hiện mất kết nối LoRa và ghi bản ghi vào vùng lưu trữ ngoại tuyến}
+    \label{fig:ch4_offline_store}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.8\linewidth]{Thuc_Hanh/Image/GiaiPhongLuuTru1.png}
+    \caption{Quá trình đồng bộ và giải phóng dữ liệu tồn đọng khi kết nối được khôi phục}
+    \label{fig:ch4_offline_sync}
+\end{figure}
+
+\subsubsection{Triển khai cơ chế giám sát Watchdog và tự phục hồi}
+Vì hệ thống phải hoạt động liên tục 24/7 ngoài thực địa không người trực, khả năng tự phục hồi khi gặp sự cố phần mềm là bắt buộc. Firmware kích hoạt bộ định thời giám sát tác vụ (Task Watchdog Timer) của ESP-IDF cho tác vụ chính: trong điều kiện bình thường, tác vụ phải định kỳ "vỗ về" (feed) watchdog; nếu tác vụ bị treo (ví dụ do bus I2C bị khóa hoặc vòng lặp vô hạn) và không feed kịp trong thời hạn cấu hình, watchdog sẽ kích hoạt reset toàn hệ thống, đưa thiết bị trở lại trạng thái hoạt động sạch. Sau mỗi lần reset, firmware đọc nguyên nhân reset (\texttt{esp\_reset\_reason}) và tăng bộ đếm số lần watchdog can thiệp lưu trong RTC RAM, đồng thời báo cáo trong telemetry -- cung cấp bằng chứng định lượng về độ ổn định của hệ thống.
+
+Để có thể kiểm chứng cơ chế này một cách an toàn và lặp lại được, phần cứng dành riêng một chân (GPIO0, nối nút BOOT) làm chân kích hoạt kiểm thử: khi người kiểm thử nối chân này xuống đất, firmware chủ động đi vào một vòng lặp treo giả lập, qua đó buộc watchdog phải can thiệp -- cho phép quan sát và đo đạc thời gian phục hồi. Cơ chế "thiết kế để kiểm chứng được" này thể hiện tư duy kỹ thuật chặt chẽ, sẽ được khai thác trong các kịch bản kiểm thử ở Chương 5.
+
+\subsubsection{Triển khai firmware Gateway và tích hợp đám mây}
+Theo phạm vi nghiên cứu ở Chương 1, Gateway đóng vai trò trạm trung chuyển dữ liệu, được thiết kế "mỏng" một cách có chủ đích để làm nổi bật triết lý tập trung trí tuệ tại Node. Firmware Gateway (cũng chạy trên ESP32-S3) thực hiện ba nhiệm vụ chính: thu gói LoRa từ Node, giải mã và xác thực thẻ AEAD (nếu sai thì loại bỏ), gửi ngay gói ACK kèm RSSI/SNR và mốc thời gian, và cuối cùng chuyển tiếp dữ liệu theo hai hướng -- lên đám mây qua Wi-Fi và ra máy tính qua cổng USB. Gateway không tính toán lại bất kỳ chỉ số nào mà Node đã tính, đúng vai trò một bộ chuyển tiếp trung thực. Để đồng bộ thời gian thực cho toàn hệ, Gateway lấy giờ chuẩn từ Internet qua giao thức SNTP và nhúng mốc thời gian này vào mỗi gói ACK.
+
+Về tích hợp đám mây, Gateway kết nối Wi-Fi và đẩy dữ liệu lên cơ sở dữ liệu thời gian thực Firebase Realtime Database thông qua giao thức HTTPS REST \cite{firebase}. Dữ liệu được tổ chức theo cấu trúc cây JSON với hai nhánh cho mỗi Node: nhánh \texttt{latest} lưu giá trị mới nhất (ghi đè) phục vụ hiển thị thời gian thực, và nhánh \texttt{history} lưu chuỗi bản ghi theo thời gian (thêm mới) phục vụ phân tích lịch sử. Để bảo đảm độ tin cậy của kết nối mạng, firmware Gateway tắt chế độ tiết kiệm điện của Wi-Fi, ép dùng máy chủ DNS công cộng và thử lại nhiều lần khi gặp lỗi kết nối. Lưu trữ đám mây nằm \emph{sau} liên kết LoRa và không nằm trên đường tới hạn của hệ thống -- nếu Firebase lỗi, dữ liệu vẫn được Node lưu đệm và vẫn xuất ra USB.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.8\linewidth]{Thuc_Hanh/Image/gatewaylora.png}
+    \caption{Gateway thu gói LoRa, giải mã và trung chuyển dữ liệu lên đám mây}
+    \label{fig:ch4_gateway}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.8\linewidth]{Thuc_Hanh/Image/datafirebase.png}
+    \caption{Dữ liệu được Gateway đẩy lên Firebase Realtime Database}
+    \label{fig:ch4_firebase}
+\end{figure}
+
+\subsubsection{Triển khai công cụ kiểm thử Hardware-In-the-Loop (EdgeProfiler)}
+Một đóng góp công cụ quan trọng của đề tài là phần mềm kiểm thử Hardware-In-the-Loop mang tên EdgeProfiler, được xây dựng bằng ngôn ngữ Python với thư viện giao diện PyQt5 và thư viện vẽ đồ thị thời gian thực pyqtgraph. Công cụ này hiện thực hóa phương pháp đo lường định lượng đã nêu ở Chương 1, cho phép quan trắc và kiểm thử hệ thống một cách trực quan và tự động. Điểm thiết kế cốt lõi của công cụ là khả năng giám sát Node một cách \emph{độc lập}: vì Node tự phát ra toàn bộ trạng thái của mình dưới dạng telemetry JSON qua cổng USB, người dùng chỉ cần cắm Node vào máy tính là theo dõi được mọi hoạt động, không phụ thuộc vào việc Gateway có hiện diện hay không.
+
+Công cụ EdgeProfiler cung cấp các nhóm chức năng chính: hiển thị đồ thị thời gian thực các đại lượng cảm biến (cả giá trị thô lẫn giá trị đã lọc để so sánh hiệu quả bộ lọc), các chỉ số chất lượng đường truyền (RSSI, SNR, RTT, tỉ lệ giao gói thành công PDR, khoảng cách ước lượng), trình giám sát tài nguyên và profiler FreeRTOS (tải CPU theo từng lõi, dung lượng heap, trạng thái từng tác vụ), bộ chạy kịch bản kiểm thử tự động (test sequencer), chức năng ghi và phát lại phiên làm việc, cũng như xuất báo cáo ra các định dạng HTML, Excel. Toàn bộ công cụ được đóng gói thành tệp thực thi độc lập bằng PyInstaller để dễ phân phối và sử dụng.
+
+% ===================================================================
+% PlantUML cho Hinh 4.12 - render va luu thanh: Thuc_Hanh/Image/Ch4_HIL.png
+% @startuml
+% skinparam backgroundColor white
+% [Node] --> [Cong USB Serial] : telemetry JSON
+% [Gateway] ..> [Cong USB Serial] : telemetry JSON
+% [Cong USB Serial] --> [SerialWorker (QThread)]
+% [SerialWorker (QThread)] --> [Bo dinh tuyen du lieu]
+% [Bo dinh tuyen du lieu] --> [Do thi thoi gian thuc]
+% [Bo dinh tuyen du lieu] --> [RTOS Profiler / CPU]
+% [Bo dinh tuyen du lieu] --> [Test Sequencer]
+% [Bo dinh tuyen du lieu] --> [Ghi/Phat lai .eplog]
+% [Test Sequencer] --> [Xuat bao cao HTML/Excel]
+% @enduml
+% ===================================================================
+\begin{figure}[H]
+    \centering
+    \IfFileExists{Thuc_Hanh/Image/Ch4_HIL_GUI.png}{\includegraphics[width=0.95\linewidth]{Thuc_Hanh/Image/Ch4_HIL_GUI.png}}{\fbox{\parbox[c][4cm][c]{0.88\linewidth}{\centering\itshape (Chèn ảnh) Ảnh chụp giao diện công cụ EdgeProfiler (đồ thị thời gian thực, profiler RTOS, test sequencer) --- lưu thành \texttt{Ch4\_HIL\_GUI.png}}}}
+    \caption{Giao diện công cụ kiểm thử Hardware-In-the-Loop EdgeProfiler}
+    \label{fig:ch4_hil}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.9\linewidth]{Thuc_Hanh/Image/csv.png}
+    \caption{Dữ liệu telemetry được công cụ thu thập và xuất ra tệp CSV phục vụ phân tích}
+    \label{fig:ch4_csv}
+\end{figure}
+
+Việc tự xây dựng một công cụ kiểm thử chuyên biệt thay vì dùng phần mềm theo dõi cổng nối tiếp thông thường mang lại lợi ích lớn: nó cho phép tự động hóa hàng loạt kịch bản kiểm thử, thu thập và thống kê hàng ngàn mẫu dữ liệu, đồng thời trực quan hóa tức thời các chỉ số mà nếu đọc bằng mắt từ log thô sẽ rất khó nhận biết. Đây chính là nền tảng cho toàn bộ quá trình đánh giá và kiểm thử định lượng ở Chương 5.
+
+\subsection{Kết luận chương}
+Chương 4 đã trình bày trọn vẹn quá trình hiện thực hóa hệ thống trên cả hai phương diện phần cứng và phần mềm. Về phần cứng, đề tài đã thiết kế và chế tạo một bo mạch Node tùy biến hai lớp tích hợp đầy đủ các khối: nguồn và bảo vệ ngõ vào USB-C, sạc và quản lý pin Li-ion, ổn áp LDO hiệu suất cao, vi điều khiển ESP32-S3, tổ hợp cảm biến vi khí hậu và khí độc, khối thời gian thực, module vô tuyến LoRa và khối chấp hành, tất cả được quy hoạch trên một bản mạch in tuân thủ các nguyên tắc chống nhiễu cao tần. Về phần mềm -- phần được đầu tư chiều sâu nhất -- đề tài đã xây dựng một firmware đa nhiệm hoàn chỉnh trên FreeRTOS, hiện thực đầy đủ chuỗi xử lý từ thu thập, lọc nhiễu, ra quyết định bằng máy trạng thái, mã hóa có xác thực với hai thuật toán tùy chọn, truyền thông LoRa có xác nhận, quản lý năng lượng bằng ngủ lai, lưu trữ ngoại tuyến và tự phục hồi bằng watchdog; đồng thời phát triển firmware Gateway, tích hợp đám mây Firebase và một công cụ kiểm thử Hardware-In-the-Loop chuyên dụng. Toàn bộ các thành phần này tạo nên một hệ thống hoàn chỉnh, sẵn sàng cho giai đoạn kiểm thử và đánh giá định lượng được trình bày trong Chương 5.

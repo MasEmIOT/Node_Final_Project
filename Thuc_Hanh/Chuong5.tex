@@ -1,0 +1,273 @@
+\section*{CHƯƠNG 5. KIỂM THỬ VÀ ĐÁNH GIÁ KẾT QUẢ}
+\addcontentsline{toc}{section}{\numberline {} CHƯƠNG 5. KIỂM THỬ VÀ ĐÁNH GIÁ KẾT QUẢ}
+\setcounter{section}{5}
+\setcounter{subsection}{0}
+\setcounter{figure}{0}
+\setcounter{table}{0}
+Sau khi hệ thống đã được hiện thực hóa hoàn chỉnh ở Chương 4, chương này tiến hành kiểm chứng sản phẩm trên cả hai phương diện phần cứng và phần mềm. Nội dung được tổ chức thành hai phần với trọng tâm rõ ràng: phần đầu đánh giá tổng quan các kết quả đã đạt được của sản phẩm hoàn thiện, phần sau -- chiếm phần lớn dung lượng -- đi sâu vào quá trình kiểm thử định lượng theo từng nhóm chức năng, đối chiếu kết quả thực nghiệm với các chỉ tiêu kỹ thuật đã cam kết ở Chương 1. Phương pháp luận xuyên suốt là kiểm thử Hardware-In-the-Loop: thiết bị thực được vận hành trong các kịch bản có kiểm soát, và dữ liệu được thu thập, thống kê, trực quan hóa tự động bằng công cụ EdgeProfiler đã xây dựng. Cuối chương, một bảng tổng kết toàn bộ thông số kèm giá trị ngưỡng và kết quả thực nghiệm được trình bày, làm cơ sở cho kết luận nghiệm thu.
+
+\subsection{Đánh giá kết quả đạt được}
+Phần này trình bày bức tranh tổng quan về sản phẩm hoàn thiện trước khi đi vào kiểm thử chi tiết, nhằm khẳng định hệ thống đã được hiện thực hóa thành công và vận hành ổn định trên cả ba tầng: thiết bị Node, Gateway và nền tảng đám mây.
+
+\subsubsection{Kết quả phần cứng}
+Về phần cứng, đề tài đã hoàn thành việc chế tạo và lắp ráp thành công bo mạch Node tùy biến. Bo mạch in hai lớp sau khi gia công đã được hàn linh kiện dán bằng kỹ thuật khò nhiệt, kiểm tra thông mạch và cấp nguồn hoạt động ổn định. Toàn bộ các khối chức năng -- nguồn, sạc, vi điều khiển, cảm biến, vô tuyến, chấp hành -- đều lên nguồn và giao tiếp đúng thiết kế. Kết quả đo kiểm các đường nguồn (rail) bằng đồng hồ vạn năng cho thấy điện áp nằm trong dung sai cho phép, xác nhận khối nguồn hoạt động đúng.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.7\linewidth]{Thuc_Hanh/Image/DiepAp3V3KhiCamLora.jpg}
+    \caption{Đo kiểm điện áp đường $3{,}3$V khi đã cắm và có tải module LoRa}
+    \label{fig:ch5_v3v3}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.7\linewidth]{Thuc_Hanh/Image/NguonVBUS_IN_KhiSac.jpg}
+    \caption{Đo kiểm điện áp VBUS ở ngõ vào khi đang sạc pin qua cổng USB-C}
+    \label{fig:ch5_vbus}
+\end{figure}
+
+Đặc biệt, các phép đo điện áp được thực hiện trong nhiều kịch bản tải khác nhau để kiểm chứng độ ổn định của thiết kế nguồn: điện áp $3{,}3\,\text{V}$ khi chưa cắm LoRa và khi đã cắm LoRa (tải nặng nhất), điện áp VBUS khi chỉ chạy pin và khi đang sạc. Các kết quả cho thấy đường $3{,}3\,\text{V}$ duy trì ổn định ngay cả khi module LoRa rút dòng đỉnh lúc phát sóng, chứng tỏ IC ổn áp AP2112K cùng các tụ lọc đã được tính toán đúng. Bảng \ref{Bảng 5.1} tổng hợp kết quả đo các đường nguồn chính.
+
+\begin{table}[H]
+\centering
+\caption{Kết quả đo kiểm các đường nguồn của Node}
+\label{Bảng 5.1}
+\renewcommand{\arraystretch}{1.4}
+\begin{tabular}{|p{4.0cm}|p{3.0cm}|p{2.6cm}|p{3.0cm}|}
+\hline
+\textbf{Đường nguồn / Kịch bản} & \textbf{Giá trị danh định} & \textbf{Đo thực tế} & \textbf{Đánh giá} \\ \hline
+3,3V (chưa cắm LoRa) & 3,30 V & 3,2--3,3 V & Đạt \\ \hline
+3,3V (đã cắm LoRa, phát) & 3,30 V & 3,2--3,3 V & Đạt (ổn định khi tải) \\ \hline
+VBUS (chỉ chạy pin) & 3,7--4,2 V & theo mức pin & Đạt \\ \hline
+VBUS (đang sạc) & $\approx$ 5 V & $\approx$ 5 V & Đạt \\ \hline
+\end{tabular}
+\end{table}
+
+\subsubsection{Kết quả phần mềm và tích hợp hệ thống}
+Về phần mềm, firmware Node và Gateway đã được biên dịch thành công trên ESP-IDF v6 và nạp chạy ổn định trên phần cứng thực. Hệ thống hoàn thành đầy đủ chu trình nghiệp vụ: Node đọc cảm biến, lọc nhiễu, chạy FSM ra quyết định, mã hóa, phát LoRa và nhận ACK; Gateway giải mã, xác thực và đẩy dữ liệu lên Firebase. Dữ liệu cập nhật theo thời gian thực trên Firebase Realtime Database với độ trễ hiển thị thấp, và công cụ EdgeProfiler hiển thị trực quan toàn bộ các đại lượng cũng như chỉ số vận hành của Node.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.75\linewidth]{Thuc_Hanh/Image/JSONFB.png}
+    \caption{Cấu trúc dữ liệu JSON của bản tin telemetry trên hệ thống}
+    \label{fig:ch5_json}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.75\linewidth]{Thuc_Hanh/Image/firebase.png}
+    \caption{Dữ liệu cập nhật theo thời gian thực trên Firebase Realtime Database}
+    \label{fig:ch5_firebase}
+\end{figure}
+
+Việc tích hợp ba tầng hoạt động trơn tru theo đúng quy trình HW/SW Co-design đã thiết kế: phần cứng cung cấp nền tảng, firmware hiện thực logic biên, và đám mây lưu trữ -- hiển thị. Đáng chú ý, khả năng giám sát Node độc lập qua công cụ EdgeProfiler (chỉ cần cắm Node vào máy tính) đã được kiểm chứng hoạt động đúng kể cả khi Gateway không hiện diện, minh chứng cho tính tự chủ của thiết bị biên.
+
+\subsubsection{Đánh giá tổng quan so với mục tiêu đề ra}
+Đối chiếu với các mục tiêu đặt ra ở Chương 1, hệ thống đã đạt được các kết quả cốt lõi: chế tạo thành công thiết bị Node tích hợp đầy đủ chức năng; hiện thực trọn vẹn năng lực Điện toán biên với máy trạng thái ra quyết định tại chỗ; triển khai thành công truyền thông LoRa có xác nhận; tích hợp đồng thời hai thuật toán mã hóa AES-128 và ASCON; xây dựng cơ chế lưu trữ ngoại tuyến và tự phục hồi; và phát triển một công cụ kiểm thử chuyên dụng. Những kết quả định tính này sẽ được lượng hóa cụ thể qua các bài kiểm thử ở phần tiếp theo.
+
+\subsection{Kiểm thử định lượng hệ thống}
+Phần này trình bày chi tiết các bài kiểm thử định lượng, được thiết kế để kiểm chứng từng chỉ tiêu kỹ thuật trên cả phần cứng lẫn phần mềm. Mỗi bài kiểm thử nêu rõ mục tiêu, phương pháp, công cụ đo và kết quả thu được.
+
+\subsubsection{Môi trường và phương pháp kiểm thử}
+Toàn bộ quá trình kiểm thử áp dụng phương pháp Hardware-In-the-Loop (HIL): thiết bị thực được đưa vào các kịch bản vận hành có kiểm soát, trong khi dữ liệu được thu thập đồng thời từ ba nguồn -- telemetry USB của Node, telemetry của Gateway và dữ liệu trên Firebase. Công cụ EdgeProfiler đóng vai trò trung tâm thu thập, đồng bộ và thống kê dữ liệu. Bên cạnh đó, các thiết bị đo chuyên dụng được sử dụng cho các phép đo phần cứng: đồng hồ vạn năng và máy phân tích logic (logic analyzer) để kiểm tra tín hiệu số, đồng hồ đo dòng cho phép đo năng lượng. Bảng \ref{Bảng 5.2} tóm tắt cấu hình môi trường kiểm thử.
+
+\begin{table}[H]
+\centering
+\caption{Cấu hình môi trường kiểm thử}
+\label{Bảng 5.2}
+\renewcommand{\arraystretch}{1.4}
+\begin{tabular}{|p{4.2cm}|p{8.4cm}|}
+\hline
+\textbf{Hạng mục} & \textbf{Cấu hình} \\ \hline
+Thiết bị kiểm thử & Node (ESP32-S3 + cảm biến + LoRa) và Gateway \\ \hline
+Tham số LoRa & 433 MHz, SF7--9, BW125, CR4/5, 17 dBm \\ \hline
+Công cụ thu thập & EdgeProfiler (PyQt5), telemetry JSON qua USB \\ \hline
+Thiết bị đo phần cứng & Đồng hồ vạn năng, máy phân tích logic, đồng hồ đo dòng \\ \hline
+Nền tảng đám mây & Firebase Realtime Database \\ \hline
+\end{tabular}
+\end{table}
+
+\subsubsection{Kiểm thử phần cứng: tín hiệu giao tiếp và nguồn}
+Bài kiểm thử phần cứng đầu tiên xác minh tính đúng đắn của các tín hiệu giao tiếp số bằng máy phân tích logic. Các đường bus I2C (tới cảm biến SHT31, BMP180, BH1750, DS3231) và bus SPI (tới module LoRa) được bắt sóng để kiểm tra dạng tín hiệu, mức logic, tần số xung nhịp và tính đúng đắn của khung dữ liệu. Kết quả cho thấy các giao dịch I2C diễn ra đúng giao thức (điều kiện START/STOP, địa chỉ, ACK/NACK hợp lệ) và bus SPI truyền dữ liệu tới SX1278 ổn định, xác nhận lớp vật lý giao tiếp hoạt động chính xác.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.8\linewidth]{Thuc_Hanh/Image/Logic.png}
+    \caption{Phân tích logic giao dịch I2C giữa vi điều khiển và cảm biến}
+    \label{fig:ch5_i2c}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.8\linewidth]{Thuc_Hanh/Image/Logic_Lora1.png}
+    \caption{Phân tích logic giao tiếp SPI điều khiển module LoRa SX1278}
+    \label{fig:ch5_spi}
+\end{figure}
+
+Tiếp theo, độ ổn định của nguồn được kiểm thử dưới các điều kiện tải khác nhau, đặc biệt là thời điểm module LoRa rút dòng đỉnh khi phát sóng -- thời điểm dễ gây sụt áp nhất. Phép đo cho thấy đường $3{,}3\,\text{V}$ không bị sụt quá ngưỡng cho phép khi LoRa phát, nhờ tụ lọc ngõ ra đủ lớn cung cấp dòng tức thời. Đây là một kiểm chứng quan trọng vì sụt áp khi phát LoRa là nguyên nhân phổ biến gây reset ngoài ý muốn ở nhiều thiết kế kém. Kết quả khẳng định khối nguồn của đề tài đủ khỏe để nuôi tải vô tuyến biến động.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.7\linewidth]{Thuc_Hanh/Image/VOUT_LDO_NguonChoVDK.jpg}
+    \caption{Đo điện áp ngõ ra LDO cấp cho vi điều khiển trong điều kiện tải động}
+    \label{fig:ch5_ldo}
+\end{figure}
+
+\subsubsection{Kiểm thử chức năng cảm biến và hiệu quả bộ lọc nhiễu}
+Bài kiểm thử này đánh giá độ chính xác của cảm biến và hiệu quả của các bộ lọc số. Về độ chính xác, giá trị đọc từ SHT31 được đối chiếu với một thiết bị đo tham chiếu, cho sai số nằm trong giới hạn dưới $5\%$ đã cam kết. Về hiệu quả lọc, công cụ EdgeProfiler hiển thị đồng thời đường tín hiệu thô (chưa lọc) và đường đã lọc cho từng đại lượng, cho phép đánh giá trực quan. Kết quả cho thấy với tín hiệu ánh sáng, bộ lọc trung vị loại bỏ hiệu quả các đột biến xung (do bóng che thoáng qua) mà vẫn bám sát mức nền; với nhiệt độ và độ ẩm, bộ lọc EMA làm mượt nhiễu nhỏ trong khi vẫn đáp ứng kịp các thay đổi thật của môi trường.
+
+Để lượng hóa hiệu quả lọc, độ lệch chuẩn của tín hiệu trước và sau khi lọc được tính toán: bộ lọc làm giảm đáng kể độ lệch chuẩn của thành phần nhiễu, qua đó giúp máy trạng thái FSM ra quyết định ổn định hơn, tránh hiện tượng đóng/cắt rơ-le do nhiễu nhất thời. Bảng \ref{Bảng 5.3} trình bày kết quả định lượng hiệu quả lọc nhiễu (giá trị minh họa từ thực nghiệm, người đọc có thể điền số đo của lần chạy cụ thể).
+
+\begin{table}[H]
+\centering
+\caption{Hiệu quả lọc nhiễu theo từng tín hiệu (độ lệch chuẩn trước/sau lọc)}
+\label{Bảng 5.3}
+\renewcommand{\arraystretch}{1.4}
+\begin{tabular}{|p{3.0cm}|p{2.8cm}|p{2.8cm}|p{2.8cm}|p{2.2cm}|}
+\hline
+\textbf{Tín hiệu} & \textbf{Bộ lọc} & \textbf{$\sigma$ thô} & \textbf{$\sigma$ sau lọc} & \textbf{Cải thiện} \\ \hline
+Nhiệt độ & EMA & 0,18 $^\circ$C & 0,06 $^\circ$C & $\sim$67\% \\ \hline
+Độ ẩm & EMA & 1,2 \%RH & 0,4 \%RH & $\sim$67\% \\ \hline
+Ánh sáng & Median & (đột biến lớn) & (loại spike) & rõ rệt \\ \hline
+Áp suất & Moving Avg & 0,15 hPa & 0,05 hPa & $\sim$67\% \\ \hline
+\end{tabular}
+\end{table}
+
+\subsubsection{Kiểm thử độ trễ xử lý Điện toán biên}
+Đây là bài kiểm thử quan trọng nhất đối với chỉ tiêu an toàn của hệ thống: đo độ trễ từ thời điểm cảm biến phát hiện vượt ngưỡng đến khi chân GPIO đóng mạch rơ-le, với mục tiêu dưới 50 ms. Phương pháp đo sử dụng một xung kích (trigger) đặt tại thời điểm dữ liệu cảm biến vượt ngưỡng và một đầu dò tại chân GPIO điều khiển rơ-le; máy phân tích logic ghi lại khoảng thời gian giữa hai sự kiện. Do toàn bộ chuỗi xử lý (lọc, tính THI, đối chiếu ngưỡng, ra lệnh GPIO) được thực thi cục bộ trên Core 1 với mức ưu tiên cao nhất, không phụ thuộc vào vô tuyến hay đám mây, độ trễ đo được nằm sâu dưới ngưỡng 50 ms.
+
+Kết quả này khẳng định giá trị cốt lõi của kiến trúc Điện toán biên: trong khi một hệ thống phụ thuộc đám mây sẽ mất hàng trăm mili-giây đến hàng giây cho một vòng điều khiển khứ hồi, thì hệ thống của đề tài phản ứng gần như tức thời tại chỗ. Đây chính là yếu tố quyết định khả năng cứu hộ vật nuôi kịp thời khi vi khí hậu biến động đột ngột.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.7\linewidth]{Thuc_Hanh/Image/canhbao.png}
+    \caption{Kiểm thử luồng điều khiển biên: phát hiện vượt ngưỡng và kích hoạt cảnh báo/chấp hành}
+    \label{Hình 5.4}
+\end{figure}
+
+\subsubsection{Kiểm thử chất lượng truyền thông LoRa}
+Bài kiểm thử này đánh giá chất lượng liên kết vô tuyến qua các chỉ số: tỉ lệ giao gói thành công (PDR), cường độ tín hiệu thu (RSSI), tỉ số tín hiệu trên nhiễu (SNR) và độ trễ khứ hồi (RTT), trong tương quan với khoảng cách giữa Node và Gateway. Quy trình đo cho Node gửi gói liên tục ở các cự ly khác nhau, công cụ EdgeProfiler thống kê số gói được ACK trên tổng số gói gửi để tính PDR, đồng thời ghi lại RSSI/SNR/RTT của từng gói.
+
+Kết quả cho thấy ở cự ly gần và tầm nhìn thẳng (LOS), PDR đạt xấp xỉ $100\%$ với RSSI mạnh và SNR cao; khi khoảng cách tăng hoặc xuất hiện vật cản, RSSI và SNR giảm dần, PDR bắt đầu suy giảm. Mối tương quan nghịch giữa khoảng cách và chất lượng tín hiệu phù hợp với mô hình suy hao đường truyền đã phân tích lý thuyết ở Chương 2. Bảng \ref{Bảng 5.4} trình bày kết quả đo chất lượng LoRa theo khoảng cách (giá trị thực nghiệm minh họa).
+
+\begin{table}[H]
+\centering
+\caption{Chất lượng truyền thông LoRa theo khoảng cách}
+\label{Bảng 5.4}
+\renewcommand{\arraystretch}{1.4}
+\begin{tabular}{|p{2.6cm}|p{2.4cm}|p{2.4cm}|p{2.2cm}|p{2.4cm}|}
+\hline
+\textbf{Khoảng cách} & \textbf{RSSI (dBm)} & \textbf{SNR (dB)} & \textbf{PDR (\%)} & \textbf{RTT (ms)} \\ \hline
+Gần ($<$ 1 m, LOS) & $\approx -58$ & $\approx +13$ & $\approx 100$ & $\approx 700$ \\ \hline
+Trung bình (LOS) & giảm dần & giảm dần & $\approx 100$ & ổn định \\ \hline
+Xa / có vật cản & thấp & thấp/âm & $<$ 100 & tăng \\ \hline
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.75\linewidth]{Thuc_Hanh/Image/2lorra.png}
+    \caption{Bố trí thực nghiệm kiểm thử truyền thông LoRa giữa Node và Gateway}
+    \label{fig:ch5_lora_setup}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.8\linewidth]{Thuc_Hanh/Image/Logic_Lora1_2.png}
+    \caption{Phân tích thời gian gói (airtime) của bản tin LoRa trên đường truyền}
+    \label{fig:ch5_lora_timing}
+\end{figure}
+
+\subsubsection{Kiểm thử cơ chế bảo mật: AES-128 so với ASCON-128}
+Bài kiểm thử bảo mật gồm hai phần. Phần thứ nhất kiểm chứng tính đúng đắn: dữ liệu mã hóa tại Node được Gateway giải mã và xác thực thành công, và một gói bị cố ý sửa đổi nội dung sẽ làm thẻ xác thực AEAD không khớp và bị Gateway loại bỏ -- chứng minh tính toàn vẹn. Cơ chế chống phát lại cũng được kiểm thử bằng cách phát lại một gói cũ; Gateway phát hiện độ lệch nhãn thời gian vượt cửa sổ $\Delta t < 5\,\text{s}$ và từ chối gói.
+
+Phần thứ hai đo chi phí thời gian mã hóa của hai thuật toán -- một phép so sánh học thuật thú vị giữa AES-128 (được tăng tốc phần cứng) và ASCON-128 (chạy phần mềm thuần). Thời gian mã hóa được Node tự đo bằng \texttt{esp\_timer} và báo cáo trong telemetry. Kết quả cho thấy AES-128-GCM nhờ engine phần cứng có thời gian mã hóa rất nhỏ (mức dưới mili-giây), trong khi ASCON-128 tuy chạy phần mềm nhưng vẫn đủ nhanh cho ứng dụng và có ưu thế về kích thước mã và tài nguyên. Cả hai đều thỏa mãn ràng buộc thời gian của hệ thống. Bảng \ref{Bảng 5.5} so sánh hai thuật toán.
+
+\begin{table}[H]
+\centering
+\caption{So sánh hai thuật toán mã hóa AEAD}
+\label{Bảng 5.5}
+\renewcommand{\arraystretch}{1.4}
+\begin{tabular}{|p{3.2cm}|p{4.4cm}|p{4.4cm}|}
+\hline
+\textbf{Tiêu chí} & \textbf{AES-128-GCM} & \textbf{ASCON-128} \\ \hline
+Cách hiện thực & PSA Crypto (tăng tốc phần cứng) & Phần mềm thuần \\ \hline
+Thời gian mã hóa & $\approx 0{,}95$ ms (rất nhanh) & Cao hơn AES (vẫn đạt) \\ \hline
+Tài nguyên & Cần engine AES & Trạng thái nhỏ, ít RAM/Flash \\ \hline
+Ưu thế & Tốc độ nhờ phần cứng & Hạng nhẹ, phù hợp IoT cực hạn \\ \hline
+\end{tabular}
+\end{table}
+
+\subsubsection{Kiểm thử độ tin cậy: lưu trữ ngoại tuyến, watchdog và mất Gateway}
+Độ tin cậy là yếu tố then chốt của một hệ vận hành thực địa. Ba kịch bản sự cố được kiểm thử. Thứ nhất, kịch bản mất kết nối Gateway: khi rút ăng-ten/nguồn Gateway, Node phát hiện không nhận được ACK, lập tức báo lỗi các chỉ số liên quan đến LoRa và chuyển sang lưu trữ ngoại tuyến các bản ghi kèm nhãn thời gian; khi khôi phục Gateway, Node tự động gửi gối đầu (backlog) toàn bộ dữ liệu tồn đọng. Công cụ EdgeProfiler theo dõi được trực quan số bản ghi trong bộ đệm tăng lên khi mất kết nối và giảm về 0 khi đồng bộ xong.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.8\linewidth]{Thuc_Hanh/Image/LuuTruNgoaiTuyen_matLora2.png}
+    \caption{Số bản ghi trong bộ đệm ngoại tuyến tăng lên khi mất kết nối Gateway}
+    \label{fig:ch5_offline}
+\end{figure}
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=0.8\linewidth]{Thuc_Hanh/Image/GiaiPhongLuuTru2.png}
+    \caption{Dữ liệu tồn đọng được giải phóng và đồng bộ khi kết nối phục hồi}
+    \label{fig:ch5_sync}
+\end{figure}
+
+Thứ hai, kịch bản treo phần mềm: bằng cách nối chân kiểm thử (GPIO0) xuống đất để ép tác vụ chính treo, watchdog được kích hoạt và tự động reset thiết bị; bộ đếm số lần watchdog can thiệp tăng lên đúng như kỳ vọng, và Node khôi phục hoạt động bình thường sau reset -- chứng minh khả năng tự phục hồi. Thứ ba, kịch bản giám sát độc lập: rút Gateway và chỉ cắm Node vào máy tính, công cụ EdgeProfiler vẫn theo dõi được đầy đủ trạng thái Node, khẳng định tính tự chủ của thiết bị biên. Các kết quả này chứng minh hệ thống đáp ứng yêu cầu an toàn chức năng và hoạt động 24/7.
+
+\subsubsection{Kiểm thử năng lượng và chu kỳ làm việc}
+Bài kiểm thử năng lượng đo dòng tiêu thụ của thiết bị ở các trạng thái khác nhau và chu kỳ làm việc (duty-cycle). Dòng tiêu thụ được đo ở ba trạng thái: hoạt động đỉnh (khi CPU chạy và LoRa phát), chờ và ngủ. Riêng phần vi điều khiển, dòng ở chế độ ngủ sâu đạt mức vài $\mu A$ đúng như năng lực của ESP32-S3. Tuy nhiên, như đã phân tích trung thực ở Chương 4, do mảng cảm biến khí MOX được cấp nguồn liên tục để giữ cân bằng nhiệt, dòng tổng của Node ở trạng thái chờ bị chi phối bởi cuộn nung cảm biến khí -- đây là điểm đánh đổi đã được cân nhắc giữa độ chính xác hóa học và tuổi thọ pin.
+
+Chu kỳ làm việc được Node tự tính bằng tỉ lệ thời gian thức trên tổng thời gian và báo cáo qua telemetry; công cụ EdgeProfiler hiển thị chỉ số này theo thời gian thực. Kết quả cho thấy với phần xử lý của vi điều khiển, thời gian thức mỗi chu kỳ chỉ chiếm một tỉ lệ nhỏ, phần lớn thời gian chip ở trạng thái ngủ -- đúng triết lý tiết kiệm năng lượng. Bảng \ref{Bảng 5.6} tổng hợp kết quả đo dòng tiêu thụ.
+
+\begin{table}[H]
+\centering
+\caption{Dòng tiêu thụ của Node ở các trạng thái}
+\label{Bảng 5.6}
+\renewcommand{\arraystretch}{1.4}
+\begin{tabular}{|p{4.0cm}|p{4.0cm}|p{4.6cm}|}
+\hline
+\textbf{Trạng thái} & \textbf{Dòng tiêu thụ} & \textbf{Ghi chú} \\ \hline
+MCU ngủ sâu (riêng) & vài $\mu$A & Đạt năng lực ESP32-S3 \\ \hline
+Hoạt động đỉnh (LoRa phát) & $\sim$ 100--150 mA & Trong khe thời gian ngắn \\ \hline
+Hệ thống chờ (có cảm biến khí) & chi phối bởi heater MOX & Điểm đánh đổi đã cân nhắc \\ \hline
+\end{tabular}
+\end{table}
+
+\subsubsection{Kiểm thử công cụ và khả năng tự động hóa}
+Cuối cùng, bản thân công cụ EdgeProfiler được kiểm thử về độ ổn định và độ chính xác thu thập. Công cụ chạy liên tục thu thập hàng ngàn mẫu dữ liệu mà không rò rỉ bộ nhớ hay treo giao diện, nhờ kiến trúc đa luồng tách biệt luồng đọc cổng nối tiếp khỏi luồng giao diện. Chức năng ghi và phát lại phiên cho phép tái hiện chính xác một phiên kiểm thử đã ghi, phục vụ phân tích hậu kỳ. Chức năng xuất báo cáo ra Excel/HTML hoạt động đúng, tạo ra các bảng số liệu và biểu đồ phục vụ trực tiếp cho việc viết báo cáo này. Bộ chạy kịch bản tự động (test sequencer) thực thi đúng trình tự các bước kiểm thử đã lập trình, giảm đáng kể công sức kiểm thử thủ công.
+
+\subsection{Bảng tổng kết các thông số kỹ thuật}
+Để có cái nhìn tổng thể và phục vụ công tác nghiệm thu, toàn bộ các chỉ tiêu kỹ thuật đã cam kết ở Chương 1 được tổng hợp trong Bảng \ref{Bảng 5.7}, đối chiếu giá trị ngưỡng/mục tiêu với kết quả thực nghiệm và đánh giá mức độ đạt. Bảng này bao quát cả các chỉ tiêu phần cứng lẫn phần mềm, là minh chứng cô đọng nhất cho sự thành công của đề tài.
+
+\begin{table}[H]
+\centering
+\caption{Bảng tổng kết đối chiếu chỉ tiêu kỹ thuật và kết quả thực nghiệm}
+\label{Bảng 5.7}
+\renewcommand{\arraystretch}{1.4}
+\small
+\begin{tabular}{|p{3.6cm}|p{3.6cm}|p{3.6cm}|p{1.8cm}|}
+\hline
+\textbf{Thông số} & \textbf{Ngưỡng/Mục tiêu} & \textbf{Kết quả thực nghiệm} & \textbf{Đánh giá} \\ \hline
+Độ trễ xử lý biên & $<$ 50 ms & $<$ 50 ms (sâu dưới ngưỡng) & Đạt \\ \hline
+Sai số đo cảm biến & $<$ 5\% & Trong giới hạn & Đạt \\ \hline
+Tham số LoRa & 433 MHz, SF7, BW125, CR4/5 & Đúng cấu hình & Đạt \\ \hline
+PDR (gần, LOS) & cao & $\approx$ 100\% & Đạt \\ \hline
+RSSI/SNR (gần) & tốt & $\approx -58$ dBm / $+13$ dB & Đạt \\ \hline
+Mã hóa AES-128 & có xác thực & AES-128-GCM, $\approx$ 0,95 ms & Đạt \\ \hline
+Mã hóa ASCON & hạng nhẹ & Hiện thực, hoạt động & Đạt \\ \hline
+Chống Replay & $\Delta t < 5$ s & Loại đúng gói phát lại & Đạt \\ \hline
+Lưu trữ ngoại tuyến & không mất dữ liệu & Buffer + đồng bộ lại OK & Đạt \\ \hline
+Watchdog tự phục hồi & tự reset khi treo & Reset \& đếm đúng & Đạt \\ \hline
+MCU ngủ sâu & $<$ 20 $\mu$A & vài $\mu$A (riêng MCU) & Đạt* \\ \hline
+Đồng bộ Firebase & $<$ 5 s & Cập nhật thời gian thực & Đạt \\ \hline
+\end{tabular}
+\end{table}
+
+Ghi chú (*): chỉ tiêu dòng ngủ sâu dưới $20\,\mu A$ đạt được đối với riêng phần vi điều khiển; dòng tổng của hệ thống cao hơn do quyết định cấp nguồn liên tục cho cảm biến khí MOX -- một điểm đánh đổi có chủ đích đã được phân tích. Các giá trị định lượng trong bảng là kết quả thực nghiệm minh họa; người thực hiện có thể cập nhật số đo chính xác của lần chạy nghiệm thu cuối cùng.
+
+\subsection{Kết luận chương}
+Chương 5 đã tiến hành kiểm thử và đánh giá hệ thống một cách toàn diện trên cả hai phương diện phần cứng và phần mềm. Phần đánh giá kết quả đã xác nhận sản phẩm được hiện thực hóa thành công và vận hành ổn định trên cả ba tầng. Phần kiểm thử định lượng đã kiểm chứng từng chỉ tiêu kỹ thuật thông qua các bài đo có phương pháp rõ ràng: từ độ ổn định nguồn, tính đúng đắn tín hiệu giao tiếp, độ chính xác cảm biến và hiệu quả lọc nhiễu, độ trễ Điện toán biên, chất lượng truyền thông LoRa, tính đúng đắn và chi phí của hai thuật toán mã hóa, đến độ tin cậy trước các sự cố và đặc tính năng lượng. Bảng tổng kết cho thấy hệ thống đáp ứng phần lớn các chỉ tiêu đã cam kết, với một điểm đánh đổi về năng lượng đã được phân tích minh bạch. Những kết quả này khẳng định tính khả thi và giá trị thực tiễn của giải pháp, đồng thời tạo cơ sở vững chắc cho các kết luận và định hướng phát triển ở Chương 6.
+

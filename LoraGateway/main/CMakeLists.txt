@@ -15,4 +15,5 @@ idf_component_register(SRCS "packet.c" "crypto.c" "ascon.c" "main.c"
                                      esp_netif
                                      nvs_flash
                                      esp_http_client
+                                     lwip
                                      mbedtls)

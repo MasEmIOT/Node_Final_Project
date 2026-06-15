@@ -17,7 +17,9 @@ echo [3/3] Building EdgeProfiler.exe with PyInstaller...
 pyinstaller --noconfirm --clean --onefile --noconsole ^
     --name EdgeProfiler ^
     --collect-submodules pyqtgraph ^
+    --collect-submodules openpyxl ^
     --hidden-import serial.tools.list_ports ^
+    --hidden-import openpyxl ^
     edge_profiler.py || goto :error
 
 echo.

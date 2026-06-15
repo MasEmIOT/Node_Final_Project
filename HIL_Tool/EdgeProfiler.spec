@@ -1,8 +1,9 @@
 # -*- mode: python ; coding: utf-8 -*-
 from PyInstaller.utils.hooks import collect_submodules
 
-hiddenimports = ['serial.tools.list_ports']
+hiddenimports = ['serial.tools.list_ports', 'openpyxl']
 hiddenimports += collect_submodules('pyqtgraph')
+hiddenimports += collect_submodules('openpyxl')
 
 
 a = Analysis(

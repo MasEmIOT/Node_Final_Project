@@ -21,6 +21,7 @@
 #define PKT_F_SHT30_OK      (1u << 0)
 #define PKT_F_BMP180_OK     (1u << 1)
 #define PKT_F_BH1750_OK     (1u << 2)
+#define PKT_F_BACKLOG       (1u << 3)   /* goi nay la du lieu LUU OFFLINE gui lai */
 
 /* ====== Payload ung dung (phan duoc MA HOA) ====== */
 typedef struct __attribute__((packed)) {
@@ -38,7 +39,30 @@ typedef struct __attribute__((packed)) {
     uint16_t enc_us;        /* thoi gian ma hoa rieng (us) */
     int16_t  dl_rssi;       /* RSSI cua ACK ma node thu duoc (downlink) */
     uint8_t  algo;          /* thuat toan ma hoa dang dung */
+    /* --- So lieu pipeline do NODE tu tinh (edge computing) --- */
+    uint16_t tx_total;      /* tong so goi da gui */
+    uint16_t ack_total;     /* tong so goi gui THANH CONG (co ACK) */
+    uint16_t pph;           /* bang thong: goi/gio (node tu tinh) */
+    uint16_t sps_x100;      /* toc do lay mau: sample/giay x100 */
+    uint16_t heap_kb;       /* RAM trong cua node (KB) */
+    uint8_t  fsm;           /* 0=SAFE, 1=WARN, 2=EMERGENCY (node tu quyet) */
+    /* --- Luu tru offline --- */
+    uint32_t epoch;         /* thoi diem do (Unix time, 0 = chua dong bo) */
+    uint16_t buf_count;     /* so ban ghi dang nam trong buffer offline */
+    uint16_t buf_cap;       /* dung luong toi da cua buffer (so ban ghi) */
+    uint16_t buf_stored;    /* tong so ban ghi da tung luu */
+    uint16_t buf_flushed;   /* tong so ban ghi da gui lai thanh cong */
+    uint16_t buf_dropped;   /* tong so ban ghi cu bi bo do day */
 } app_payload_t;
+
+/* Ten trang thai FSM */
+#define FSM_SAFE       0
+#define FSM_WARN       1
+#define FSM_EMERGENCY  2
+static inline const char *fsm_name(uint8_t f)
+{
+    return (f == FSM_EMERGENCY) ? "EMERGENCY" : (f == FSM_WARN) ? "WARN" : "SAFE";
+}
 
 /* ====== Header tren khong (cleartext) ====== */
 typedef struct __attribute__((packed)) {
@@ -67,6 +91,7 @@ typedef struct __attribute__((packed)) {
     int16_t  ul_rssi;       /* RSSI gateway thu duoc tu node (uplink) */
     int8_t   ul_snr;        /* SNR (dB, lam tron) */
     uint8_t  status;
+    uint32_t epoch;         /* Unix time cua gateway (dong bo gio cho node) */
     uint8_t  crc8;
 } ack_packet_t;
 
@@ -85,7 +110,8 @@ static inline uint8_t pkt_crc8(const uint8_t *data, size_t len)
 
 /* ====== ACK helpers ====== */
 static inline void ack_pkt_seal(ack_packet_t *a, uint8_t node_id, uint16_t seq,
-                                int16_t ul_rssi, int8_t ul_snr, uint8_t status)
+                                int16_t ul_rssi, int8_t ul_snr, uint8_t status,
+                                uint32_t epoch)
 {
     a->magic0 = ACK_MAGIC0;
     a->magic1 = ACK_MAGIC1;
@@ -95,6 +121,7 @@ static inline void ack_pkt_seal(ack_packet_t *a, uint8_t node_id, uint16_t seq,
     a->ul_rssi = ul_rssi;
     a->ul_snr = ul_snr;
     a->status = status;
+    a->epoch = epoch;
     a->crc8 = pkt_crc8((const uint8_t *)a, sizeof(*a) - 1);
 }
 
